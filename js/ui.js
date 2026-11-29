@@ -71,7 +71,9 @@ const IKON = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
   cloud: '<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.3 13 4 4 0 0 0 6 19z"/>',
-  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 };
 function ikon(n, cls = '') { return `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IKON[n] || IKON.info}</svg>`; }
 
@@ -98,9 +100,25 @@ const STATUS_BADGE = {
   'Lunas': 'lunas', 'Terverifikasi': 'lunas', 'Selesai Diterbitkan': 'lunas', 'Disetujui': 'lunas', 'Selesai': 'lunas', 'terkirim': 'lunas', 'dikonfirmasi': 'lunas', 'AKTIF': 'lunas', 'Aktif': 'lunas', 'Dihuni': 'lunas', 'Terbit': 'lunas',
   'Sebagian': 'proses', 'Menunggu': 'proses', 'Perlu Perbaikan': 'proses', 'Diproses': 'proses', 'antre': 'proses', 'diusulkan': 'proses', 'BARU': 'proses', 'tertunda': 'proses', 'Draf': 'proses', 'Dikontrak': 'info',
   'Belum Bayar': 'danger', 'Ditolak': 'danger', 'gagal': 'danger', 'dibatalkan': 'danger', 'Dibatalkan': 'danger', 'NONAKTIF': 'danger',
-  'Diajukan': 'diajukan', 'Diterima': 'diajukan', 'Penting': 'penting', 'Informasi Umum': 'info', 'Kosong': '', 'Arsip': ''
+  'Diajukan': 'diajukan', 'Diterima': 'diajukan', 'Penting': 'penting', 'Informasi Umum': 'info', 'Kosong': '', 'Arsip': '',
+  'Dihentikan': 'proses', 'Cicil': 'proses', 'Belum bayar': 'danger' // v1.5
 };
 function badge(status, label) { return `<span class="badge ${STATUS_BADGE[status] || ''}">${esc(label || status || '-')}</span>`; }
+
+// ---------------- Mode gelap (v1.5) ----------------
+/** Tema disimpan per perangkat. Tanpa pilihan, mengikuti tampilan terang seperti sebelumnya. */
+const Tema = {
+  KEY: 'rt_online_tema',
+  get() { try { return localStorage.getItem(this.KEY) === 'gelap' ? 'gelap' : 'terang'; } catch (e) { return 'terang'; } },
+  set(t) {
+    try { localStorage.setItem(this.KEY, t); } catch (e) { }
+    document.documentElement.setAttribute('data-tema', t);
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t === 'gelap' ? '#0B1220' : '#033A65');
+    document.querySelectorAll('.tema-btn').forEach(b => { b.innerHTML = ikon(t === 'gelap' ? 'sun' : 'moon'); b.title = b.ariaLabel = t === 'gelap' ? 'Mode terang' : 'Mode gelap'; });
+  }
+};
+function gantiTema() { Tema.set(Tema.get() === 'gelap' ? 'terang' : 'gelap'); }
+function tombolTema(cls = '') { const g = Tema.get() === 'gelap'; return `<button type="button" class="tema-btn ${cls}" onclick="gantiTema()" title="${g ? 'Mode terang' : 'Mode gelap'}" aria-label="${g ? 'Mode terang' : 'Mode gelap'}">${ikon(g ? 'sun' : 'moon')}</button>`; }
 
 // ---------------- Toast ----------------
 function toast(msg, type = 'ok', ms = 4500) {

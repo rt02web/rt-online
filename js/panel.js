@@ -116,7 +116,7 @@ function dashAdmin(el, d) {
   $('#sys-segar').onclick = () => muatKapasitas(true);
 }
 
-const VERSI_FRONTEND = '1.4.0';
+const VERSI_FRONTEND = '1.5.0';
 /** Peringatan bila kode Apps Script yang aktif masih versi lama */
 async function cekVersiBackend() {
   try {
@@ -175,13 +175,14 @@ function dashPengurus(el, d) {
   const kasIkon = { umum: 'bank', pembangunan: 'hammer', jimpitan: 'coins', sosial: 'heart' };
   let html = kepala(u.peran === 'ketua' ? 'Dashboard Ketua RT' : u.peran === 'sekretaris' ? 'Dashboard Sekretaris' : 'Dashboard ' + LABEL_KAS[u.kas],
     'Ringkasan data aktual ' + esc(Identitas.data.namaRT || '') + ' per ' + esc(tgl(hariIni())) + '.',
-    BENDAHARA.includes(u.peran) ? `<a class="btn btn-outline" href="#/panel/catat-tunai">${ikon('plus')} Catat tunai</a>${u.peran === 'bend_umum' ? `<a class="btn btn-primary" href="#/panel/penerbitan">${ikon('receipt')} Terbitkan IPL ${esc(periodeLabel(periodeIni()).split(' ')[0])}</a>` : ''}` : u.peran === 'ketua' ? `<a class="btn btn-primary" href="#/panel/surat-masuk">${ikon('mail')} Kotak surat</a>` : `<a class="btn btn-primary" href="#/panel/kelola-pengumuman">${ikon('plus')} Pengumuman baru</a>`);
+    BENDAHARA.includes(u.peran) ? (u.peran === 'bend_jimpitan' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('coins')} Jimpitan mingguan</a>` : u.peran === 'bend_sosial' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('heart')} Santunan / penjengukan</a>` : `<a class="btn btn-outline" href="#/panel/catat-tunai">${ikon('plus')} Catat tunai</a>`) + `${u.peran === 'bend_umum' ? `<a class="btn btn-primary" href="#/panel/penerbitan">${ikon('receipt')} Terbitkan IPL ${esc(periodeLabel(periodeIni()).split(' ')[0])}</a>` : ''}` : u.peran === 'ketua' ? `<a class="btn btn-primary" href="#/panel/surat-masuk">${ikon('mail')} Kotak surat</a>` : `<a class="btn btn-primary" href="#/panel/kelola-pengumuman">${ikon('plus')} Pengumuman baru</a>`);
 
   html += `<div class="row between mb-1"><h3 style="font-size:18px">${ikon('bank')} Saldo kas</h3>${u.peran === 'sekretaris' ? '<span class="badge">Baca saja</span>' : ''}</div>
   <div class="grid ${d.kas.length > 1 ? 'g-4' : 'g-3'}">${d.kas.map(k => `<div class="card kpi"><div class="ico">${ikon(kasIkon[k.kas])}</div><div class="lbl">${esc(k.label)}</div><div class="val mono" style="font-size:24px">${rp(k.saldo)}</div>
     <div class="note">Bulan ini <span class="mono" style="color:var(--green-deep)">+${rp(k.masukBulanIni)}</span> / <span class="mono" style="color:var(--danger)">−${rp(k.keluarBulanIni)}</span></div>
     ${k.titipan ? `<div class="note">${ikon('clock', 'sm')} Titipan menunggu konfirmasi: ${rp(k.titipan)}</div>` : ''}${k.menungguVerifikasi ? `<div class="mt-1"><span class="badge proses">${k.menungguVerifikasi} bukti menunggu verifikasi</span></div>` : ''}</div>`).join('')}
     ${d.kas.length === 1 ? kpiCard('clock', 'Menunggu verifikasi', d.kas[0].menungguVerifikasi, '<a href="#/panel/verifikasi">Buka antrean</a>', 'y') + kpiCard('swap', 'Serah terima masuk', (d.serahTerimaMasuk || []).length, 'Perlu konfirmasi Anda', 'g') : ''}</div>`;
+  if (u.peran === 'bend_umum' && d.kas.length === 1) html += `<div class="mt-2">${kartuPosisiKas(d.kas[0])}</div>`; // v1.5
   if (BENDAHARA.includes(u.peran) && d.kas.length === 1 && !d.kas[0].saldoAwal) {
     html += `<div class="alert info mt-2">${ikon('info')}<div><b>Saldo awal ${esc(LABEL_KAS[u.kas])} belum diisi.</b> Masukkan uang kas yang sudah ada sebelum aplikasi dipakai agar saldo sesuai. <a href="#/panel/transaksi">Isi saldo awal</a></div></div>`;
   }
@@ -223,6 +224,7 @@ function dashPengurus(el, d) {
   }
   el.innerHTML = html;
   tipGrafik(el);
+  if (typeof pasangPosisiKas === 'function') pasangPosisiKas(el);
 }
 
 async function konfSerah(id, setuju, btn) {

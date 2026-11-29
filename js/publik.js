@@ -175,7 +175,7 @@ HalamanPublik.profil = async el => {
 HalamanPublik.login = async el => {
   const I = Identitas.data;
   let mode = 'warga';
-  el.innerHTML = `<div class="login-page">${bgGerbang()}<div class="login-box">
+  el.innerHTML = `<div class="login-page">${bgGerbang()}${tombolTema('on-dark tema-fab')}<div class="login-box">
     <div class="login-brand"><div class="logo">${logoImg()}</div><h1 id="lg-judul">${esc(I.loginJudul || 'RT ONLINE')}</h1><div class="slogan">${esc(I.slogan || 'Rukun • Aman • Sejahtera')}</div><p>${esc(I.loginSambutan || '')}</p></div>
     <form class="login-card" id="lg-form" novalidate>
       <div class="seg mb-2" id="lg-seg"><button type="button" data-m="warga" class="on">${ikon('home', 'sm')} Warga</button><button type="button" data-m="pengurus">${ikon('users', 'sm')} Pengurus</button></div>

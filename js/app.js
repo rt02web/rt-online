@@ -24,23 +24,34 @@ function menuPeran(p) {
   if (p === 'admin') return [
     ['Akun & Data', ['dashboard', 'akun-kelola', 'data-warga', 'penerima-wa', 'statistik-warga', 'impor', 'perubahan']],
     ['Pengaturan RT', ['identitas', 'pengaturan', 'iuran-khusus', 'jenis-surat']],
-    ['Integrasi & Audit', ['template-wa', 'siaran', 'fonnte', 'log']],
+    ['Integrasi & Audit', ['notifikasi', 'template-wa', 'siaran', 'fonnte', 'log']],
     ['Akun Saya', ['akun']]
   ];
   if (p === 'ketua') return [
     ['Dashboard & Warga', ['dashboard', 'data-warga', 'statistik-warga']],
-    ['Keuangan & Kas', ['laporan', 'transaksi', 'keringanan', 'riwayat-wa']],
+    ['Keuangan & Kas', ['laporan', 'transaksi', 'keringanan', 'log-keuangan', 'riwayat-wa']],
     ['Surat & Layanan', ['surat-masuk', 'pengaduan', 'info']],
     ['Akun', ['akun']]
   ];
   if (p === 'sekretaris') return [
     ['Dashboard & Warga', ['dashboard', 'data-warga', 'statistik-warga']],
     ['Informasi Warga', ['kelola-pengumuman', 'kelola-agenda', 'kelola-galeri', 'kelola-notulen']],
-    ['Layanan', ['surat-masuk', 'pengaduan', 'laporan']],
+    ['Layanan', ['surat-masuk', 'pengaduan', 'laporan', 'log-keuangan']],
     ['Akun', ['akun']]
   ];
   // Bendahara (tidak melihat data seluruh warga; hanya daftar rumah untuk transaksi)
-  const khusus = { bend_umum: ['tunggakan-lama'], bend_pembangunan: ['tunggakan-lama'], bend_jimpitan: ['jimpitan'], bend_sosial: ['bansos'] }[p] || [];
+  // v1.5: Jimpitan & Sosial — pemasukan & pengeluaran digabung di Buku Kas; tanpa penerbitan tagihan & notifikasi WA
+  if (p === 'bend_jimpitan') return [
+    ['Dashboard', ['dashboard']],
+    ['Keuangan & Kas', ['verifikasi', 'transaksi', 'laporan']],
+    ['Akun', ['akun']]
+  ];
+  if (p === 'bend_sosial') return [
+    ['Dashboard', ['dashboard']],
+    ['Keuangan & Kas', ['verifikasi', 'catat-tunai', 'transaksi', 'laporan']],
+    ['Akun', ['akun']]
+  ];
+  const khusus = { bend_umum: ['tunggakan-lama'], bend_pembangunan: ['iuran-pembangunan', 'tunggakan-lama'] }[p] || [];
   return [
     ['Dashboard', ['dashboard']],
     ['Keuangan & Kas', ['penerbitan', 'verifikasi', 'catat-tunai'].concat(khusus, ['transaksi', 'laporan'])],
@@ -53,6 +64,7 @@ function bnavPeran(p) {
   if (p === 'admin') return ['dashboard', 'data-warga', 'akun-kelola', 'fonnte'];
   if (p === 'ketua') return ['dashboard', 'surat-masuk', 'laporan', 'data-warga'];
   if (p === 'sekretaris') return ['dashboard', 'kelola-pengumuman', 'kelola-agenda', 'surat-masuk'];
+  if (p === 'bend_jimpitan') return ['dashboard', 'transaksi', 'laporan', 'verifikasi'];
   return ['dashboard', 'verifikasi', 'catat-tunai', 'transaksi'];
 }
 
@@ -105,6 +117,7 @@ function layoutPublik(aktif) {
     <header class="pub-head"><div class="in">
       <a class="brand" href="#/"><span class="logo">${logoImg()}</span><span><b>RT ONLINE</b><span>${esc(I.namaRT || 'RT02/RW29 Gading Elok 1')}</span></span></a>
       <nav class="pub-nav" id="pub-nav" aria-label="Navigasi utama"></nav>
+      ${tombolTema('on-dark')}
       <button class="menu-btn" aria-label="Buka menu" onclick="$('#pub-drawer').classList.toggle('open')">${ikon('menu', 'lg')}</button>
     </div><div class="pub-drawer" id="pub-drawer"></div></header>
     <main class="pub-main" id="pub-main"></main>
@@ -205,6 +218,7 @@ function gambarTop(def) {
   $('#top').innerHTML = `<button class="burger" aria-label="Buka menu" onclick="bukaSide()">${ikon('menu', 'lg')}</button>
     <div class="ttl">${esc(def.judul)}</div>
     <span class="role-chip"><span class="dot"></span>${esc(u.peranLabel)}${u.kas ? ' · ' + esc(LABEL_KAS[u.kas]) : ''}</span>
+    ${tombolTema()}
     <div class="user"><div class="nm"><b>${esc(u.nama)}</b><br><small>● Aktif</small></div><a href="#/panel/akun" class="avatar" title="Akun saya" style="text-decoration:none">${esc(inisial(u.nama))}</a></div>`;
 }
 function gambarBnav(aktif) {

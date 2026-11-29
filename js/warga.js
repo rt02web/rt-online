@@ -35,7 +35,7 @@ daftarHalaman('tagihan-saya', {
   render: async el => {
     const [semua, rk, set] = await Promise.all([api('listTagihan'), api('ringkasanRumah'), api('getPengaturan')]);
     const rek = set.nilai.REKENING_RT;
-    const terbuka = semua.filter(t => t.sisa > 0).sort((a, b) => String(a.periode).localeCompare(String(b.periode)));
+    const terbuka = semua.filter(t => t.sisa > 0 && !t.beku).sort((a, b) => String(a.periode).localeCompare(String(b.periode))); // v1.5: iuran dihentikan tidak ditagih
     const perKas = {};
     terbuka.forEach(t => (perKas[t.kas] = perKas[t.kas] || []).push(t));
     const urutKas = Object.keys(perKas).sort((a, b) => (a === 'umum' ? -1 : b === 'umum' ? 1 : a.localeCompare(b)));
@@ -43,7 +43,7 @@ daftarHalaman('tagihan-saya', {
     const pilih = new Set((perKas[kasAktif] || []).map(t => t.id)); // default: semua tagihan kas pertama terpilih
     const telat = terbuka.filter(t => selisihHari(t.jatuhTempo) < 0).length;
 
-    el.innerHTML = kepala('Tagihan & Pembayaran', 'Bayar iuran dari HP dalam 3 langkah. Tagihan dianggap lunas setelah bukti dicek Bendahara.') + `
+    el.innerHTML = kepala('Tagihan & Pembayaran', 'Bayar iuran dari HP dalam 3 langkah. Bisa sekaligus IPL dan iuran lain (mis. pembangunan), dicicil sesuai kemampuan. Tagihan dianggap lunas setelah bukti dicek Bendahara.') + `
     <div class="bayar-hero"><div>
         <div class="lbl">Total belum dibayar</div><div class="big">${rp(rk.tunggakan)}</div>
         <div class="chips"><span class="chip">${terbuka.length} tagihan</span>${telat ? `<span class="chip merah">${telat} lewat jatuh tempo</span>` : ''}${rk.menungguVerifikasi ? `<span class="chip">${ikon('clock', 'sm')} ${rp(rk.menungguVerifikasi)} sedang dicek bendahara</span>` : ''}${rk.saldoMuka ? `<span class="chip">${ikon('wallet', 'sm')} Saldo di muka ${rp(rk.saldoMuka)}</span>` : ''}</div></div>
@@ -60,37 +60,34 @@ daftarHalaman('tagihan-saya', {
       <div class="card"><h3 style="font-size:16px" class="mb-1">${ikon('coins')} Bayar tunai?</h3><p class="small muted mb-0">Serahkan uang langsung ke Bendahara. Bendahara akan mencatatnya dan Anda menerima kuitansi digital.</p></div>
       <div class="card"><h3 style="font-size:16px" class="mb-1">${ikon('plus')} Setor di muka</h3><p class="small muted">Titip uang untuk tagihan bulan berikutnya. Otomatis dipakai saat tagihan terbit.</p><button class="btn btn-outline btn-sm" id="tg-muka">${ikon('upload', 'sm')} Setor di muka</button></div></div>
     <details class="card mt-3"><summary style="cursor:pointer;font-weight:600;color:var(--navy)">${ikon('history', 'sm')} Lihat semua tagihan (${semua.length})</summary><div class="table-wrap mt-2"><table class="tbl responsive"><thead><tr><th>Tagihan</th><th>Kas</th><th class="right">Nominal</th><th class="right">Terbayar</th><th>Status</th></tr></thead><tbody>
-      ${semua.map(t => `<tr><td data-l="Tagihan">${esc(t.label)}</td><td data-l="Kas">${esc(t.kasLabel)}</td><td data-l="Nominal" class="money">${rp(t.nominal)}</td><td data-l="Terbayar" class="money">${rp(t.terbayar)}</td><td data-l="Status">${badge(t.status)}</td></tr>`).join('') || `<tr><td colspan="5">${kosong('Belum ada tagihan.')}</td></tr>`}</tbody></table></div></details>`;
+      ${semua.map(t => `<tr><td data-l="Tagihan">${esc(t.label)}</td><td data-l="Kas">${esc(t.kasLabel)}</td><td data-l="Nominal" class="money">${rp(t.nominal)}</td><td data-l="Terbayar" class="money">${rp(t.terbayar)}</td><td data-l="Status">${badge(t.status)}${t.beku && t.sisa > 0 ? ' <span class="badge">Dihentikan sementara</span>' : ''}</td></tr>`).join('') || `<tr><td colspan="5">${kosong('Belum ada tagihan.')}</td></tr>`}</tbody></table></div></details>`;
 
     const upd = () => {
       $$('.pt', el).forEach(c => { c.checked = pilih.has(c.dataset.id); c.closest('.tg-item').classList.toggle('on', c.checked); });
       const sel = terbuka.filter(t => pilih.has(t.id));
       const tot = sel.reduce((x, t) => x + t.sisa, 0);
       if (!$('#tg-n')) return { tot };
-      $('#tg-n').textContent = sel.length ? `${sel.length} tagihan dipilih · ${LABEL_KAS[kasAktif]}` : 'Belum ada tagihan dipilih';
+      const kasSel = [...new Set(sel.map(t => t.kas))];
+      $('#tg-n').textContent = sel.length ? `${sel.length} tagihan dipilih · ${kasSel.length > 1 ? 'gabungan (diterima Bendahara Kas Umum)' : LABEL_KAS[kasSel[0]]}` : 'Belum ada tagihan dipilih';
       $('#tg-tot').textContent = rp(tot);
       $('#tg-bayar').disabled = !sel.length;
-      const sm = sel.length ? ((rk.saldoMukaPerKas.find(x => x.kas === kasAktif) || {}).sisa || 0) : 0;
+      const sm = sel.length && kasSel.length === 1 ? ((rk.saldoMukaPerKas.find(x => x.kas === kasSel[0]) || {}).sisa || 0) : 0;
       $('#tg-saldo').classList.toggle('hidden', !sm);
       if (sm) $('#tg-saldo').innerHTML = `${ikon('wallet')} Pakai saldo di muka (${rp(sm)})`;
       return { tot };
     };
+    // v1.5: boleh memilih tagihan dari beberapa kas sekaligus (mis. IPL + pembangunan) → diterima Bendahara Kas Umum
     $$('.pt', el).forEach(c => c.onchange = () => {
-      if (c.dataset.kas !== kasAktif) {
-        if (pilih.size) toast('Satu kali bayar hanya untuk satu kas. Pilihan ' + LABEL_KAS[kasAktif] + ' dibatalkan.', 'ok', 3500);
-        pilih.clear(); kasAktif = c.dataset.kas;
-      }
       c.checked ? pilih.add(c.dataset.id) : pilih.delete(c.dataset.id);
       upd();
     });
     $$('.tg-semua', el).forEach(b => b.onclick = () => {
       const k = b.dataset.kas;
-      const semuaDipilih = k === kasAktif && perKas[k].every(t => pilih.has(t.id));
-      pilih.clear(); kasAktif = k;
-      if (!semuaDipilih) perKas[k].forEach(t => pilih.add(t.id));
+      const semuaDipilih = perKas[k].every(t => pilih.has(t.id));
+      perKas[k].forEach(t => semuaDipilih ? pilih.delete(t.id) : pilih.add(t.id));
       upd();
     });
-    if ($('#tg-bayar')) $('#tg-bayar').onclick = () => { const s = upd(); wizardBayar([...pilih], s.tot, rek, kasAktif, terbuka.filter(t => pilih.has(t.id))); };
+    if ($('#tg-bayar')) $('#tg-bayar').onclick = () => { const s = upd(); const sel = terbuka.filter(t => pilih.has(t.id)); const ks = [...new Set(sel.map(t => t.kas))]; wizardBayar([...pilih], s.tot, rek, ks.length === 1 ? ks[0] : 'umum', sel); };
     $('#tg-muka').onclick = () => wizardBayar([], 0, rek, 'umum', []);
     if ($('#tg-saldo')) $('#tg-saldo').onclick = async () => {
       if (!await konfirmasi('Gunakan saldo di muka untuk melunasi tagihan yang dipilih?', { ya: 'Gunakan saldo' })) return;
@@ -103,11 +100,30 @@ daftarHalaman('tagihan-saya', {
 /** Wizard pembayaran transfer: 1) instruksi transfer + salin, 2) kirim bukti, 3) selesai */
 function wizardBayar(ids, total, rek, kas, tagihan) {
   const m = modal({ judul: ids.length ? 'Bayar Tagihan' : 'Setor di Muka', ikonJudul: 'wallet', isi: '' });
+  // v1.5: pembagian per tagihan (boleh dicicil) + tambahan untuk saldo bulan depan
+  const bagi = {}; tagihan.forEach(t => { bagi[t.id] = t.sisa; });
+  let tambahan = 0;
+  const gabung = new Set(tagihan.map(t => t.kas)).size > 1;
+  const hitungTotal = () => Object.keys(bagi).reduce((a, k) => a + (bagi[k] || 0), 0) + tambahan;
+  const step1 = () => {
+    m.body.innerHTML = langkah(1) + `<p class="small muted mt-0">Atur berapa yang dibayar untuk tiap tagihan. Boleh <b>dicicil</b> (bayar sebagian), dan kelebihan bisa dititip untuk tagihan bulan depan.</p>
+      ${tagihan.map(t => `<div class="alok-row" data-id="${esc(t.id)}"><div class="grow"><div style="font-weight:600">${esc(t.label)}</div><div class="small muted">${esc(t.kasLabel)} · sisa ${rp(t.sisa)}</div></div><input type="number" class="input" min="0" step="1" inputmode="numeric" max="${t.sisa}" value="${bagi[t.id] || ''}" placeholder="0" aria-label="Bayar ${esc(t.label)}"></div>`).join('')}
+      <div class="alok-row"><div class="grow"><div style="font-weight:600">${ikon('wallet', 'sm')} Titip untuk bulan berikutnya</div><div class="small muted">Opsional · jadi saldo di muka, otomatis dipakai saat tagihan terbit</div></div><input type="number" class="input" id="wz-tbh" min="0" step="1" inputmode="numeric" value="${tambahan || ''}" placeholder="0"></div>
+      <div class="alok-sum"><div class="row"><span><b>Total transfer</b></span><b class="mono" id="wz-tot">${rp(hitungTotal())}</b></div>${gabung ? `<div class="small muted mt-1">${ikon('info', 'sm')} Pembayaran gabungan beberapa kas diterima dan dicek oleh <b>Bendahara Kas Umum</b>.</div>` : ''}</div>
+      <div class="modal-f" style="margin:18px -20px -20px"><button class="btn btn-outline" id="wz-x1">Batal</button><button class="btn btn-primary" id="wz-lanjut">Lanjut transfer ${ikon('right')}</button></div>`;
+    $$('.alok-row[data-id]', m.el).forEach(row => {
+      const t = tagihan.find(x => x.id === row.dataset.id), inp = $('input', row);
+      inp.oninput = () => { let v = Math.round(Number(inp.value) || 0); if (v > t.sisa) { v = t.sisa; inp.value = v; } bagi[t.id] = v; $('#wz-tot', m.el).textContent = rp(hitungTotal()); };
+    });
+    $('#wz-tbh', m.el).oninput = e => { tambahan = Math.max(0, Math.round(Number(e.target.value) || 0)); $('#wz-tot', m.el).textContent = rp(hitungTotal()); };
+    $('#wz-x1', m.el).onclick = m.tutup;
+    $('#wz-lanjut', m.el).onclick = () => { if (!(hitungTotal() > 0)) return toast('Isi jumlah yang akan dibayar.', 'err'); total = hitungTotal(); step2(); };
+  };
   const salin = (teks, label) => navigator.clipboard.writeText(teks).then(() => toast(label + ' disalin')).catch(() => toast('Salin manual: ' + teks));
   const langkah = n => `<div class="langkah" style="margin-top:0">${['Pilih tagihan', 'Transfer', 'Kirim bukti'].map((l, i) => `<div class="${i < n ? 'on' : ''}"><b class="n">${i < n - 1 ? '✓' : i + 1}</b><span>${l}</span></div>`).join('')}</div>`;
   const step2 = () => {
     m.body.innerHTML = langkah(2) + `
-      ${ids.length ? `<div class="small muted mb-1">Tagihan yang dibayar</div>${tagihan.map(t => `<div class="row between small" style="padding:4px 0"><span>${esc(t.label)}</span><b class="mono">${rp(t.sisa)}</b></div>`).join('')}<hr style="border:0;border-top:1px solid var(--border);margin:8px 0 14px">` : `<div class="alert info mb-2">${ikon('info')}<div>Setoran ini menjadi <b>saldo di muka</b> dan otomatis dipakai untuk tagihan berikutnya.</div></div>`}
+      ${ids.length ? `<div class="small muted mb-1">Tagihan yang dibayar</div>${tagihan.filter(t => bagi[t.id] > 0).map(t => `<div class="row between small" style="padding:4px 0"><span>${esc(t.label)}${bagi[t.id] < t.sisa ? ' <span class="badge proses">cicil</span>' : ''}</span><b class="mono">${rp(bagi[t.id])}</b></div>`).join('')}${tambahan ? `<div class="row between small" style="padding:4px 0"><span>Titip untuk bulan berikutnya</span><b class="mono">${rp(tambahan)}</b></div>` : ''}<hr style="border:0;border-top:1px solid var(--border);margin:8px 0 14px">` : `<div class="alert info mb-2">${ikon('info')}<div>Setoran ini menjadi <b>saldo di muka</b> dan otomatis dipakai untuk tagihan berikutnya.</div></div>`}
       ${ids.length ? `<div class="small muted">Jumlah yang ditransfer</div><div class="salin-box"><span class="v">${rp(total)}</span><button class="btn btn-outline btn-sm" id="wz-c1">${ikon('copy', 'sm')} Salin</button></div>` : ''}
       <div class="small muted">Transfer ke rekening RT</div>
       ${rek ? `<div class="salin-box"><span class="v" style="font-size:16px">${esc(rek)}</span><button class="btn btn-outline btn-sm" id="wz-c2">${ikon('copy', 'sm')} Salin</button></div>` : `<div class="alert warn">${ikon('alert')}<div>Rekening RT belum diatur. Tanyakan ke Bendahara atau bayar tunai.</div></div>`}
@@ -115,14 +131,15 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
       <div class="modal-f" style="margin:18px -20px -20px"><button class="btn btn-outline" id="wz-x">Nanti saja</button><button class="btn btn-primary" id="wz-next">Saya sudah transfer ${ikon('right')}</button></div>`;
     if ($('#wz-c1', m.el)) $('#wz-c1', m.el).onclick = () => salin(String(total), 'Jumlah');
     if ($('#wz-c2', m.el)) $('#wz-c2', m.el).onclick = () => salin((rek.match(/\d[\d\s.-]{5,}\d/) || [rek])[0].replace(/[\s.-]/g, ''), 'Nomor rekening');
-    $('#wz-x', m.el).onclick = m.tutup;
+    $('#wz-x', m.el).onclick = ids.length ? step1 : m.tutup;
+    if (ids.length) $('#wz-x', m.el).textContent = 'Ubah jumlah';
     $('#wz-next', m.el).onclick = step3;
   };
   const step3 = () => {
     m.body.innerHTML = langkah(3) + `<form id="by-f" class="stack" novalidate>
       ${field({ n: 'file', l: 'Foto / screenshot bukti transfer', t: 'file', req: true, full: true, ph: 'Ketuk untuk memilih foto · JPG/PNG/PDF' })}
       ${formHTML([
-        { n: 'nominal', l: 'Jumlah yang ditransfer (Rp)', t: 'number', v: total || '', req: true, hint: ids.length ? 'Kalau transfer lebih, sisanya jadi saldo di muka. Kalau kurang, tagihan tercatat dibayar sebagian.' : '' },
+        { n: 'nominal', l: 'Jumlah yang ditransfer (Rp)', t: 'number', v: total || '', req: true, hint: ids.length ? 'Kalau transfer lebih, sisanya jadi saldo di muka. Jumlah tidak boleh kurang dari pembagian di langkah 1.' : '' },
         { n: 'tanggal', l: 'Tanggal transfer', t: 'date', v: hariIni(), req: true },
         ...(ids.length ? [] : [{ n: 'kas', l: 'Untuk kas', t: 'select', o: [['umum', 'Kas Umum'], ['pembangunan', 'Kas Pembangunan'], ['sosial', 'Kas Sosial']], v: kas }]),
         { n: 'pembayar', l: 'Nama pengirim di bukti (opsional)', ph: 'Bila berbeda dengan nama Anda' },
@@ -136,7 +153,8 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
       await sibuk($('#wz-kirim', m.el), async () => {
         try {
           const d = await bacaForm(f);
-          const r = await api('ajukanPembayaran', { tagihan: ids, nominal: Number(d.nominal), tanggal: d.tanggal, pembayar: d.pembayar, catatan: d.catatan, file: d.file, kas: d.kas });
+          const rincian = {}; Object.keys(bagi).forEach(k => { if (bagi[k] > 0) rincian[k] = bagi[k]; });
+          const r = await api('ajukanPembayaran', Object.assign({ tagihan: Object.keys(rincian), nominal: Number(d.nominal), tanggal: d.tanggal, pembayar: d.pembayar, catatan: d.catatan, file: d.file, kas: d.kas }, ids.length ? { rincian } : {}));
           m.body.innerHTML = `<div class="wiz-sukses"><div class="ok-ico">${ikon('check')}</div><h3>Bukti terkirim!</h3><p class="muted">${esc(r.pesan)}<br>Anda akan menerima pemberitahuan WhatsApp setelah dicek. Status bisa dilihat di <b>Riwayat Pembayaran</b>.</p>
             <div class="row" style="justify-content:center"><a class="btn btn-outline" href="#/panel/riwayat-bayar" id="wz-rw">${ikon('history')} Riwayat pembayaran</a><button class="btn btn-primary" id="wz-ok">Selesai</button></div></div>`;
           $('#wz-ok', m.el).onclick = () => { m.tutup(); router(); };
@@ -145,7 +163,7 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
       });
     };
   };
-  step2();
+  ids.length ? step1() : step2();
 }
 
 // ============================================================

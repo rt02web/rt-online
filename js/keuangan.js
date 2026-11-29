@@ -8,6 +8,82 @@ function opsiRumah(rumah, kosongLabel = 'Pilih rumah…') { return [['', kosongL
 const isBend = () => BENDAHARA.includes(Sesi.user.peran);
 
 // ============================================================
+// v1.5 — EDITOR PEMBAGIAN UANG KE TAGIHAN (IPL / pembangunan / lainnya)
+// Dipakai di verifikasi, catat tunai, dan koreksi pembayaran. Sisa uang = saldo di muka (bulan berikutnya).
+// ============================================================
+/**
+ * @param {HTMLElement} box wadah
+ * @param {Array} tagihan [{id,label,kas,kasLabel,sisa,maks?}]
+ * @param {{nominal:Function, awal?:Object, kasPenerima:string, onUbah?:Function}} opsi
+ */
+function editorAlokasi(box, tagihan, opsi = {}) {
+  const maks = t => (t.maks !== undefined ? t.maks : t.sisa);
+  const st = {};
+  if (opsi.awal) Object.keys(opsi.awal).forEach(id => { const t = tagihan.find(x => x.id === id); if (t && opsi.awal[id] > 0) st[id] = Math.min(maks(t), Math.round(opsi.awal[id])); });
+  const nominal = () => Math.round(Number(opsi.nominal ? opsi.nominal() : 0) || 0);
+  const total = () => Object.keys(st).reduce((a, k) => a + (st[k] || 0), 0);
+  const kasP = opsi.kasPenerima || Sesi.user.kas;
+  const ringkas = () => {
+    const per = {};
+    tagihan.forEach(t => { if (st[t.id]) per[t.kas] = (per[t.kas] || 0) + st[t.id]; });
+    const n = nominal(), tot = total(), lebih = n - tot;
+    const lain = Object.keys(per).filter(k => k !== kasP);
+    $('[data-sum]', box).innerHTML = Object.keys(per).map(k => `<div class="row"><span>${esc(LABEL_KAS[k])}</span><b class="mono">${rp(per[k])}</b></div>`).join('')
+      + `<div class="row"><span>Saldo di muka (untuk bulan berikutnya)</span><b class="mono">${rp(Math.max(0, lebih))}</b></div>`
+      + `<div class="row" style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px"><span><b>Total uang diterima</b></span><b class="mono">${rp(n)}</b></div>`
+      + (lebih < 0 ? `<div class="alert err mt-1">${ikon('alert')}<div>Pembagian melebihi uang yang diterima ${rp(-lebih)}.</div></div>` : '')
+      + (lain.length ? `<div class="small muted mt-1">${ikon('swap', 'sm')} Bagian ${lain.map(k => esc(LABEL_KAS[k])).join(', ')} dicatat sebagai <b>titipan</b> dan bertambah di kas tersebut setelah bendaharanya mengonfirmasi serah terima.</div>` : '');
+    if (opsi.onUbah) opsi.onUbah(tot);
+  };
+  const isiOtomatis = () => {
+    const pilih = tagihan.filter(t => st[t.id] !== undefined);
+    const daftar = pilih.length ? pilih : tagihan;
+    let sisa = nominal();
+    Object.keys(st).forEach(k => delete st[k]);
+    daftar.forEach(t => { if (sisa <= 0) return; const b = Math.min(sisa, maks(t)); st[t.id] = b; sisa -= b; });
+    gambar();
+  };
+  const gambar = () => {
+    box.innerHTML = (tagihan.length ? `<div class="row between mb-1"><div class="lbl-f">Pembagian uang ke tagihan</div><button type="button" class="btn btn-ghost btn-sm" data-auto>${ikon('refresh', 'sm')} Isi otomatis</button></div>
+      ${tagihan.map(t => `<div class="alok-row ${st[t.id] ? '' : 'off'}" data-id="${esc(t.id)}"><input type="checkbox" ${st[t.id] ? 'checked' : ''} aria-label="Bayar ${esc(t.label)}">
+        <div class="grow"><div style="font-weight:600">${esc(t.label)}</div><div class="small muted">${esc(t.kasLabel)} · sisa ${rp(maks(t))}</div></div>
+        <input type="number" class="input" min="0" step="1" inputmode="numeric" value="${st[t.id] || ''}" placeholder="0" aria-label="Nominal untuk ${esc(t.label)}"></div>`).join('')}`
+      : `<div class="alert info">${ikon('info')}<div>Tidak ada tagihan terbuka untuk dibayar. Seluruh uang menjadi saldo di muka.</div></div>`) + `<div class="alok-sum" data-sum></div>`;
+    $$('.alok-row', box).forEach(row => {
+      const t = tagihan.find(x => x.id === row.dataset.id);
+      const cb = $('input[type=checkbox]', row), inp = $('input[type=number]', row);
+      cb.onchange = () => {
+        if (cb.checked) { const sisaUang = Math.max(0, nominal() - total()); st[t.id] = Math.min(maks(t), sisaUang || maks(t)); inp.value = st[t.id]; }
+        else { delete st[t.id]; inp.value = ''; }
+        row.classList.toggle('off', !cb.checked); ringkas();
+      };
+      inp.oninput = () => {
+        let v = Math.round(Number(inp.value) || 0);
+        if (v > maks(t)) { v = maks(t); inp.value = v; }
+        if (v > 0) st[t.id] = v; else delete st[t.id];
+        cb.checked = v > 0; row.classList.toggle('off', !(v > 0)); ringkas();
+      };
+    });
+    if ($('[data-auto]', box)) $('[data-auto]', box).onclick = isiOtomatis;
+    ringkas();
+  };
+  gambar();
+  return {
+    rincian: () => { const o = {}; Object.keys(st).forEach(k => { if (st[k] > 0) o[k] = st[k]; }); return o; },
+    total, segarkan: ringkas,
+    valid: () => total() <= nominal()
+  };
+}
+/** Pembagian awal: rincian tersimpan, atau tagihan pilihan warga dilunasi dari periode tertua (seperti sebelumnya) */
+function awalAlokasi(p, tagihan) {
+  if (p.rincian && Object.keys(p.rincian).length) return p.rincian;
+  const o = {}; let sisa = p.nominal;
+  const ids = (p.tagihan || []).map(t => t.id);
+  tagihan.filter(t => ids.includes(t.id)).sort((a, b) => String(a.periode).localeCompare(String(b.periode))).forEach(t => { if (sisa <= 0) return; const b = Math.min(sisa, t.maks !== undefined ? t.maks : t.sisa); o[t.id] = b; sisa -= b; });
+  return o;
+}
+
+// ============================================================
 // PENERBITAN TAGIHAN
 // ============================================================
 daftarHalaman('penerbitan', {
@@ -83,27 +159,26 @@ daftarHalaman('verifikasi', {
     if (tab === 'riwayat') {
       window._byr = rows;
       el.innerHTML = kepalaV + `<div class="card flush"><div class="table-wrap"><table class="tbl responsive"><thead><tr><th>Tanggal</th><th>Rumah</th><th>Metode</th><th class="right">Nominal</th><th>Status</th><th></th></tr></thead><tbody>
-        ${rows.map((p, j) => `<tr><td data-l="Tanggal">${esc(tglJam(p.tanggal))}<div class="sub mono">${esc(p.id)}</div></td><td data-l="Rumah"><b>${esc(p.rumahLabel)}</b><div class="sub">${esc(p.kepala || p.pembayar)}</div></td><td data-l="Metode">${esc(p.metode)}</td><td data-l="Nominal" class="money">${rp(p.nominal)}</td><td data-l="Status">${badge(p.status)}${p.alasanTolak ? `<div class="sub err">${esc(p.alasanTolak)}</div>` : ''}</td>
-          <td data-l="">${p.status === 'Terverifikasi' ? `<button class="btn btn-ghost btn-sm" onclick="tampilKuitansi(Object.assign({namaRT:Identitas.data.namaRT,alamatRT:Identitas.data.alamat},_byr[${j}]))">${ikon('receipt', 'sm')}</button>` : ''}${p.buktiId ? `<button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${p.buktiId}')">${ikon('eye', 'sm')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6">${kosong('Belum ada riwayat.')}</td></tr>`}</tbody></table></div></div>`;
+        ${rows.map((p, j) => `<tr><td data-l="Tanggal">${esc(tglJam(p.tanggal))}<div class="sub mono">${esc(p.id)}</div></td><td data-l="Rumah"><b>${esc(p.rumahLabel)}</b><div class="sub">${esc(p.kepala || p.pembayar)}</div></td><td data-l="Metode">${esc(p.metode)}</td><td data-l="Nominal" class="money">${rp(p.nominal)}</td><td data-l="Status">${badge(p.status)}${p.alasanTolak ? `<div class="sub err">${esc(p.alasanTolak)}</div>` : ''}${(p.koreksi || []).length ? `<div class="sub">${ikon('edit', 'sm')} dikoreksi ${p.koreksi.length}x</div>` : ''}</td>
+          <td data-l="">${p.status === 'Terverifikasi' ? `<button class="btn btn-ghost btn-sm" title="Kuitansi" onclick="tampilKuitansi(Object.assign({namaRT:Identitas.data.namaRT,alamatRT:Identitas.data.alamat},_byr[${j}]))">${ikon('receipt', 'sm')}</button><button class="btn btn-ghost btn-sm" title="Koreksi pembayaran" onclick="formKoreksiBayar(_byr[${j}])">${ikon('edit', 'sm')} Koreksi</button>` : ''}${p.buktiId ? `<button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${p.buktiId}')">${ikon('eye', 'sm')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="6">${kosong('Belum ada riwayat.')}</td></tr>`}</tbody></table></div></div>`;
       return;
     }
     if (!rows.length) { el.innerHTML = kepalaV + `<div class="card">${kosong('Tidak ada bukti transfer yang menunggu verifikasi. Semua beres!', 'check')}</div>`; return; }
     const gambar = () => {
       const p = rows[i];
-      const totTag = p.tagihan.reduce((s, t) => s + t.sisa, 0);
+      const totTag = p.rincian && Object.keys(p.rincian).length ? Object.keys(p.rincian).reduce((s, k) => s + Number(p.rincian[k] || 0), 0) : p.tagihan.reduce((s, t) => s + t.sisa, 0); // v1.5: cicilan sesuai pembagian warga
       const cocok = p.nominal === totTag, lebih = p.nominal - totTag;
       el.innerHTML = kepalaV + `<div class="row between mb-2"><span class="badge diajukan">Antrean ${i + 1} dari ${rows.length}</span><div class="row"><button class="btn btn-outline btn-sm" id="v-prev" ${i === 0 ? 'disabled' : ''}>${ikon('left', 'sm')} Sebelumnya</button><button class="btn btn-primary btn-sm" id="v-next" ${i >= rows.length - 1 ? 'disabled' : ''}>Berikutnya ${ikon('right', 'sm')}</button></div></div>
       <div class="split"><div class="stack">
         <div class="card"><div class="card-h"><h3>${ikon('image')} Bukti transfer</h3><button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${p.buktiId}')">${ikon('external', 'sm')} Perbesar</button></div><div id="v-img" style="background:#1A1A2E;border-radius:10px;min-height:280px;display:grid;place-items:center;color:#94A3B8">${loader('Memuat bukti…')}</div></div>
         <div class="card"><div class="card-h"><h3>${ikon('file')} Data pengiriman</h3><span class="mono muted">${esc(p.id)}</span></div><dl class="kv">
           <dt>Rumah</dt><dd>${esc(p.rumahLabel)} — ${esc(p.kepala || '-')}</dd><dt>Nama pengirim</dt><dd>${esc(p.pembayar || '-')}</dd><dt>Tanggal transfer</dt><dd>${esc(tglJam(p.tanggal))}</dd>
-          <dt>Nominal</dt><dd class="mono" style="font-size:20px">${rp(p.nominal)} ${p.tagihan.length ? (cocok ? '<span class="badge lunas">Cocok tagihan</span>' : lebih > 0 ? '<span class="badge info">Lebih ' + rp(lebih) + '</span>' : '<span class="badge proses">Kurang ' + rp(-lebih) + '</span>') : '<span class="badge info">Setor di muka</span>'}</dd></dl>
+          <dt>Nominal</dt><dd class="mono" style="font-size:20px">${rp(p.nominal)} ${p.tagihan.length ? (cocok ? `<span class="badge lunas">${p.rincian && Object.keys(p.rincian).length ? 'Sesuai pembagian warga' : 'Cocok tagihan'}</span>` : lebih > 0 ? '<span class="badge info">Lebih ' + rp(lebih) + '</span>' : '<span class="badge proses">Kurang ' + rp(-lebih) + '</span>') : '<span class="badge info">Setor di muka</span>'}</dd></dl>
           ${p.catatan ? `<div class="alert info mt-2">${ikon('message')}<div><b>Catatan warga:</b> “${esc(p.catatan)}”</div></div>` : ''}</div></div>
         <div class="card" style="align-self:start"><div class="card-h"><h3>Alokasi & pelunasan</h3>${badge('Menunggu')}</div>
-          <p class="small muted">Tagihan pilihan warga (= persetujuan alokasi). Dana dialokasikan ke periode tertua terlebih dahulu.</p>
-          ${p.tagihan.map(t => `<div class="list-item"><span style="color:var(--green-deep)">${ikon('check')}</span><div class="grow"><div class="ttl">${esc(t.label)}</div><div class="small muted">Sisa ${rp(t.sisa)}</div></div></div>`).join('') || '<p>Tidak ada tagihan dipilih.</p>'}
-          <dl class="kv mt-2"><dt>Dana ditransfer</dt><dd class="mono right">${rp(p.nominal)}</dd><dt>Untuk tagihan</dt><dd class="mono right">−${rp(Math.min(p.nominal, totTag))}</dd><dt><b>Jadi saldo di muka</b></dt><dd class="mono right"><b>${rp(Math.max(0, lebih))}</b></dd></dl>
-          <div class="alert info mt-2">${ikon('bank')}<div>Masuk ke <b>${esc(p.kasLabel)}</b></div></div>
+          <p class="small muted">Pilihan warga: ${p.rincian && Object.keys(p.rincian).length ? 'sudah dibagi per tagihan oleh warga' : esc(p.tagihan.map(t => t.label).join(', ') || 'setor di muka')}. Anda dapat mengubah pembagiannya${Sesi.user.peran === 'bend_umum' ? ' (mis. sebagian IPL, sebagian pembangunan)' : ''} sebelum menyetujui.</p>
+          <div id="v-alok">${loader('Memuat tagihan rumah…')}</div>
+          <div class="alert info mt-2">${ikon('bank')}<div>Uang masuk ke <b>${esc(p.kasLabel)}</b></div></div>
           <button class="btn btn-primary btn-block mt-2" id="v-ok">${ikon('check')} Setujui & terbitkan kuitansi</button>
           <button class="btn btn-danger btn-block mt-1" id="v-no">${ikon('xcircle')} Tolak pembayaran</button>
           <p class="xs muted mt-1 mb-0">Warga menerima notifikasi WhatsApp hasil verifikasi.</p></div></div>`;
@@ -114,8 +189,14 @@ daftarHalaman('verifikasi', {
         if (/^image\//.test(f.mime)) box.innerHTML = `<img src="data:${f.mime};base64,${f.base64}" alt="Bukti transfer" style="max-height:520px;width:auto;margin:0 auto;border-radius:6px">`;
         else box.innerHTML = `<button class="btn btn-accent" onclick="bukaBerkas('${p.buktiId}')">${ikon('file')} Buka PDF bukti</button>`;
       }).catch(e => { const b = $('#v-img'); if (b) b.innerHTML = esc(e.message); });
+      let ed = null;
+      api('listTagihanTerbukaRumah', { rumah: p.rumah }, { segar: true }).then(d => {
+        const box = $('#v-alok'); if (!box) return;
+        ed = editorAlokasi(box, d.tagihan, { nominal: () => p.nominal, awal: awalAlokasi(p, d.tagihan), kasPenerima: p.kas });
+      }).catch(e => { const b = $('#v-alok'); if (b) b.innerHTML = `<div class="alert warn">${ikon('alert')}<div>Pembagian tidak dapat dimuat (${esc(e.message)}). Pembayaran tetap bisa disetujui dengan pembagian otomatis.</div></div>`; });
       $('#v-ok').onclick = () => sibuk($('#v-ok'), async () => {
-        try { const r = await api('verifikasiBayar', { id: p.id, setuju: true }); toast(r.pesan); tampilKuitansi(r.kuitansi); rows.splice(i, 1); if (i >= rows.length) i = rows.length - 1; perbaruiHitung(); rows.length ? gambar() : router(); } catch (e) { gagal(e); }
+        if (ed && !ed.valid()) return toast('Pembagian melebihi nominal pembayaran.', 'err');
+        try { const r = await api('verifikasiBayar', Object.assign({ id: p.id, setuju: true }, ed ? { rincian: ed.rincian() } : {})); toast(r.pesan); tampilKuitansi(r.kuitansi); rows.splice(i, 1); if (i >= rows.length) i = rows.length - 1; perbaruiHitung(); rows.length ? gambar() : router(); } catch (e) { gagal(e); }
       });
       $('#v-no').onclick = async () => {
         const a = await mintaTeks('Tolak Pembayaran', 'Alasan penolakan (dikirim ke warga)', { placeholder: 'Contoh: nominal pada bukti tidak sesuai', ya: 'Tolak', bahaya: true });
@@ -134,35 +215,78 @@ daftarHalaman('catat-tunai', {
   judul: 'Catat Bayar Tunai', ikon: 'wallet', menu: 'Catat Bayar Tunai', pendek: 'Tunai',
   render: async el => {
     const rumah = await daftarRumah(true);
+    const umum = Sesi.user.peran === 'bend_umum';
     el.innerHTML = kepala('Catat Pembayaran Tunai', 'Untuk uang tunai yang Anda terima langsung. Tercatat terverifikasi dan sistem membuat kuitansi digital.') + `
     <div class="split"><div class="card"><form id="ct-f" class="stack" novalidate>
       ${field({ n: 'ID_Rumah', l: 'Rumah', t: 'select', req: true, o: opsiRumah(rumah) })}
-      <div id="ct-tag"><p class="muted small">Pilih rumah untuk melihat tagihan ${esc(LABEL_KAS[Sesi.user.kas])}.</p></div>
-      ${formHTML([{ n: 'nominal', l: 'Nominal diterima (Rp)', t: 'number', req: true }, { n: 'pembayar', l: 'Nama penyetor', ph: 'Nama yang menyerahkan uang' }, { n: 'catatan', l: 'Catatan', t: 'textarea', full: true }])}
-      <label class="check"><input type="checkbox" id="ct-setuju" required> <span>Warga hadir dan menyetujui alokasi ke tagihan yang dipilih. Kelebihan menjadi saldo di muka.</span></label>
+      ${formHTML([{ n: 'nominal', l: 'Nominal diterima (Rp)', t: 'number', req: true }, { n: 'pembayar', l: 'Nama penyetor', ph: 'Nama yang menyerahkan uang' }])}
+      <div id="ct-tag"><p class="muted small">Pilih rumah untuk membagi uang ke tagihan ${umum ? 'IPL, pembangunan, atau iuran lain' : esc(LABEL_KAS[Sesi.user.kas])}.</p></div>
+      ${field({ n: 'catatan', l: 'Catatan', t: 'textarea', full: true })}
+      <label class="check"><input type="checkbox" id="ct-setuju" required> <span>Warga hadir dan menyetujui pembagian di atas. Kelebihan menjadi saldo di muka untuk bulan berikutnya.</span></label>
       <button class="btn btn-primary" type="submit">${ikon('check')} Simpan & buat kuitansi</button></form></div>
       <div class="card" style="align-self:start"><h3 style="font-size:17px" class="mb-1">${ikon('info')} Ketentuan</h3><ul class="small muted" style="padding-left:18px;margin:0">
-        <li>Uang langsung tercatat sebagai pemasukan ${esc(LABEL_KAS[Sesi.user.kas])}.</li><li>Pembayaran sebagian membuat tagihan berstatus <b>Sebagian</b>.</li><li>Kelebihan menjadi saldo di muka dan otomatis dipakai untuk tagihan berikutnya.</li><li>Warga menerima notifikasi WhatsApp pembayaran diterima.</li></ul></div></div>`;
-    const sel = $('[name=ID_Rumah]', el);
+        <li>Uang langsung tercatat sebagai pemasukan ${esc(LABEL_KAS[Sesi.user.kas])}.</li>
+        ${umum ? '<li>Anda bisa membagi satu setoran untuk <b>IPL</b> dan <b>iuran pembangunan</b> sekaligus. Bagian pembangunan otomatis menjadi titipan yang diserahkan ke Bendahara Kas Pembangunan.</li>' : ''}
+        <li>Pembayaran sebagian membuat tagihan berstatus <b>Sebagian</b>.</li><li>Kelebihan menjadi saldo di muka dan otomatis dipakai untuk tagihan berikutnya.</li><li>Salah input? Perbaiki lewat <b>Verifikasi → Riwayat → Koreksi</b>.</li></ul></div></div>`;
+    const sel = $('[name=ID_Rumah]', el), nom = $('[name=nominal]', el);
+    let ed = null, nomManual = false;
+    nom.oninput = () => { nomManual = !!nom.value; if (ed) ed.segarkan(); };
     sel.onchange = async () => {
-      const box = $('#ct-tag'); if (!sel.value) return;
+      const box = $('#ct-tag'); ed = null; if (!sel.value) return;
       box.innerHTML = loader('Memuat tagihan…');
       try {
-        const tg = (await api('listTagihan', { rumah: sel.value })).filter(t => t.sisa > 0);
-        box.innerHTML = tg.length ? `<div class="lbl-f mb-1">Tagihan terbuka</div>${tg.map(t => `<label class="check list-item"><input type="checkbox" class="ct-t" value="${t.id}" data-sisa="${t.sisa}" checked> <span class="grow">${esc(t.label)}</span><b class="mono">${rp(t.sisa)}</b></label>`).join('')}` : `<div class="alert info">${ikon('info')}<div>Tidak ada tagihan terbuka. Setoran akan menjadi saldo di muka.</div></div>`;
-        const hit = () => { $('[name=nominal]', el).value = $$('.ct-t:checked', el).reduce((s, c) => s + Number(c.dataset.sisa), 0) || ''; };
-        $$('.ct-t', el).forEach(c => c.onchange = hit); hit();
+        const d = await api('listTagihanTerbukaRumah', { rumah: sel.value }, { segar: true });
+        const awal = {}; d.tagihan.filter(t => t.kas === Sesi.user.kas).forEach(t => { awal[t.id] = t.sisa; });
+        ed = editorAlokasi(box, d.tagihan, {
+          nominal: () => Number(nom.value) || 0, awal, kasPenerima: Sesi.user.kas,
+          onUbah: tot => { if (!nomManual) { nom.value = tot || ''; } }
+        });
+        ed.segarkan();
       } catch (e) { box.innerHTML = esc(e.message); }
     };
     $('#ct-f').onsubmit = async e => {
       e.preventDefault(); if (!validasiForm(e.target)) return;
+      if (ed && !ed.valid()) return toast('Pembagian melebihi nominal yang diterima.', 'err');
       const d = await bacaForm(e.target);
       await sibuk($('button[type=submit]', e.target), async () => {
-        try { const r = await api('catatTunai', { ID_Rumah: d.ID_Rumah, nominal: Number(d.nominal), pembayar: d.pembayar, catatan: d.catatan, tagihan: $$('.ct-t:checked', el).map(c => c.value) }); toast(r.pesan); tampilKuitansi(r.kuitansi); router(); } catch (ex) { gagal(ex); }
+        try { const r = await api('catatTunai', { ID_Rumah: d.ID_Rumah, nominal: Number(d.nominal), pembayar: d.pembayar, catatan: d.catatan, rincian: ed ? ed.rincian() : {} }); toast(r.pesan); tampilKuitansi(r.kuitansi); router(); } catch (ex) { gagal(ex); }
       });
     };
   }
 });
+
+/** v1.5: koreksi pembayaran yang sudah terverifikasi (salah nominal / salah pembagian) atau pembatalan */
+async function formKoreksiBayar(p) {
+  const t = toastLoading('Memuat data pembayaran…');
+  let d;
+  try { d = await api('listTagihanTerbukaRumah', { rumah: p.rumah, bayar: p.id }, { segar: true }); } catch (e) { t(); return gagal(e); }
+  t();
+  const awal = {}; (p.alokasi || []).forEach(a => { awal[a.tagihan] = (awal[a.tagihan] || 0) + a.nominal; });
+  const m = modal({ judul: 'Koreksi Pembayaran ' + p.id, ikonJudul: 'edit', besar: true, isi: `
+    <div class="alert warn mb-2">${ikon('alert')}<div>Gunakan bila ada <b>salah input</b> yang baru diketahui setelah verifikasi. Semua perubahan tercatat di log dan dapat dilihat Ketua RT &amp; Sekretaris.</div></div>
+    <dl class="kv mb-2"><dt>Rumah</dt><dd>${esc(p.rumahLabel)} — ${esc(p.kepala || p.pembayar || '-')}</dd><dt>Metode</dt><dd>${esc(p.metode)} · ${esc(tglJam(p.tanggal))}</dd><dt>Nominal tercatat</dt><dd class="mono">${rp(p.nominal)}</dd></dl>
+    ${(p.koreksi || []).length ? `<details class="mb-2"><summary style="cursor:pointer">Riwayat koreksi (${p.koreksi.length})</summary>${p.koreksi.map(k => `<div class="small mt-1">${esc(tglJam(k.t))} · ${esc(k.nama || k.oleh)}: ${rp(k.nominalLama)} → ${k.batal ? 'dibatalkan' : rp(k.nominalBaru)} — ${esc(k.alasan)}</div>`).join('')}</details>` : ''}
+    <form id="kb-f" class="stack">${field({ n: 'nominal', l: 'Nominal yang benar (Rp)', t: 'number', v: p.nominal, req: true })}
+      <div id="kb-alok"></div>
+      ${field({ n: 'alasan', l: 'Alasan koreksi', t: 'textarea', req: true, ph: 'Contoh: nominal di bukti 190.000, bukan 200.000' })}</form>`,
+    kaki: `<button class="btn btn-danger" id="kb-batal">${ikon('xcircle')} Batalkan pembayaran</button><button class="btn btn-primary" id="kb-ok">${ikon('check')} Simpan koreksi</button>` });
+  const f = $('#kb-f', m.el);
+  const ed = editorAlokasi($('#kb-alok', m.el), d.tagihan, { nominal: () => Number($('[name=nominal]', f).value) || 0, awal, kasPenerima: p.kas });
+  $('[name=nominal]', f).oninput = () => ed.segarkan();
+  $('#kb-ok', m.el).onclick = () => {
+    if (!validasiForm(f)) return;
+    if (!ed.valid()) return toast('Pembagian melebihi nominal.', 'err');
+    sibuk($('#kb-ok', m.el), async () => {
+      try { const r = await api('koreksiPembayaran', { id: p.id, nominal: Number($('[name=nominal]', f).value), rincian: ed.rincian(), alasan: $('[name=alasan]', f).value.trim() }); m.tutup(); toast(r.pesan); if (r.kuitansi) tampilKuitansi(r.kuitansi); router(); } catch (e) { gagal(e); }
+    });
+  };
+  $('#kb-batal', m.el).onclick = async () => {
+    const al = $('[name=alasan]', f).value.trim();
+    if (!al) { toast('Isi alasan terlebih dahulu.', 'err'); $('[name=alasan]', f).focus(); return; }
+    if (!await konfirmasi(`Batalkan pembayaran <b>${esc(p.id)}</b> sebesar <b>${rp(p.nominal)}</b>? Tagihan terkait kembali terbuka dan uang dikeluarkan dari ${esc(p.kasLabel)}.`, { ya: 'Ya, batalkan', bahaya: true })) return;
+    try { const r = await api('koreksiPembayaran', { id: p.id, batal: true, alasan: al }); m.tutup(); toast(r.pesan); router(); } catch (e) { gagal(e); }
+  };
+}
 
 // ============================================================
 // TUNGGAKAN LAMA (sebelum aplikasi dipakai) — Bendahara Kas Umum & Kas Pembangunan
@@ -240,28 +364,155 @@ daftarHalaman('transaksi', {
     const muat = async () => {
       const [ring, trx] = await Promise.all([api('ringkasanKas'), api('listTransaksi', { kas, batas: 300 })]);
       const r = kas ? ring.find(x => x.kas === kas) : null;
-      el.innerHTML = kepala(bend ? LABEL_KAS[u.kas] : 'Buku Kas', bend ? 'Catat pemasukan lain, pengeluaran, dan serah terima kas. Koreksi dilakukan dengan pembatalan (tercatat di log).' : 'Pengawasan seluruh transaksi empat kas (baca saja).',
-        bend ? `<button class="btn btn-outline" id="tx-sa">${ikon('database')} Saldo awal kas</button><button class="btn btn-outline" id="tx-in">${ikon('plus')} Pemasukan</button><button class="btn btn-primary" id="tx-out">${ikon('wallet')} Pengeluaran</button>${u.peran === 'bend_umum' ? `<button class="btn btn-accent" id="tx-st">${ikon('swap')} Serah terima</button>` : ''}` : '') + `
+      window._trx = trx;
+      // v1.5: tombol per kas — jimpitan & sosial: pemasukan dan pengeluaran dalam satu menu
+      const tombol = !bend ? '' : u.kas === 'jimpitan'
+        ? `<button class="btn btn-outline" id="tx-sa">${ikon('database')} Saldo awal kas</button><button class="btn btn-primary" id="tx-jmp">${ikon('coins')} Jimpitan mingguan</button><button class="btn btn-outline" id="tx-in">${ikon('plus')} Pemasukan lain</button><button class="btn btn-outline" id="tx-out">${ikon('wallet')} Pengeluaran</button>`
+        : u.kas === 'sosial'
+          ? `<button class="btn btn-outline" id="tx-sa">${ikon('database')} Saldo awal kas</button><button class="btn btn-outline" id="tx-in">${ikon('plus')} Dana masuk</button><button class="btn btn-primary" id="tx-snt">${ikon('heart')} Santunan / penjengukan</button><button class="btn btn-outline" id="tx-out">${ikon('wallet')} Pengeluaran lain</button>`
+          : `<button class="btn btn-outline" id="tx-sa">${ikon('database')} Saldo awal kas</button><button class="btn btn-outline" id="tx-in">${ikon('plus')} Pemasukan</button><button class="btn btn-primary" id="tx-out">${ikon('wallet')} Pengeluaran</button>${u.peran === 'bend_umum' ? `<button class="btn btn-accent" id="tx-st">${ikon('swap')} Serah terima</button>` : ''}`;
+      const desk = !bend ? 'Pengawasan seluruh transaksi empat kas (baca saja).'
+        : u.kas === 'jimpitan' ? 'Uang masuk & keluar Kas Jimpitan dalam satu menu. Salah input bisa direvisi.'
+          : u.kas === 'sosial' ? 'Dana masuk dan santunan (jenguk sakit dirawat / keluarga meninggal), maks. 2x per rumah per periode Juli–Juni.'
+            : 'Catat pemasukan lain, pengeluaran, dan serah terima kas. Salah input bisa direvisi atau dibatalkan (tercatat di log).';
+      el.innerHTML = kepala(bend ? LABEL_KAS[u.kas] : 'Buku Kas', desk, tombol) + `
       ${!bend ? `<div class="tabs mb-2"><button class="tab ${!kas ? 'on' : ''}" data-k="">Semua kas</button>${Object.keys(LABEL_KAS).map(k => `<button class="tab ${kas === k ? 'on' : ''}" data-k="${k}">${LABEL_KAS[k]}</button>`).join('')}</div>` : ''}
       ${bend && r && !r.saldoAwal ? `<div class="alert warn mb-2">${ikon('alert')}<div><b>Saldo awal kas belum diisi.</b> Bila ${esc(LABEL_KAS[u.kas])} sudah memiliki uang sebelum aplikasi dipakai, isi lewat tombol <b>Saldo awal kas</b> agar saldo di aplikasi sama dengan uang sebenarnya.</div></div>` : ''}
+      ${u.peran === 'bend_umum' && r ? kartuPosisiKas(r) : ''}
       <div class="grid g-4 mb-2">${(kas ? [r] : ring).map(k => kpiCard('bank', k.label, `<span class="mono" style="font-size:22px">${rp(k.saldo)}</span>`, `Bulan ini +${rp(k.masukBulanIni)} / −${rp(k.keluarBulanIni)}${k.saldoAwal ? '<br>Saldo awal ' + rp(k.saldoAwal.nominal) + ' per ' + tgl(k.saldoAwal.tanggal, true) : ''}${k.titipan ? '<br>Titipan masuk: ' + rp(k.titipan) : ''}${k.dalamProses ? '<br>Usulan keluar: ' + rp(k.dalamProses) : ''}`)).join('')}</div>
       <div class="card flush"><div class="card-h"><h3>${ikon('receipt')} Mutasi</h3><button class="btn btn-outline btn-sm" id="tx-xls">${ikon('download', 'sm')} Excel</button></div>${tabelTrx(trx, {
-        kas: !kas, aksi: t => bend && t.status !== 'dibatalkan' && t.jenis !== 'saldo_awal' && ((t.kas === u.kas && t.jenis !== 'serah_terima' && t.jenis !== 'alokasi' && !String(t.ref).startsWith('BYR')) || ((t.jenis === 'serah_terima' || t.jenis === 'alokasi') && t.status === 'diusulkan')) ?
-          ((t.jenis === 'serah_terima' || t.jenis === 'alokasi') && t.tujuan === u.kas ? `<button class="btn btn-accent btn-sm" onclick="konfSerah('${t.id}',true,this)">Terima</button>` : `<button class="btn btn-ghost btn-sm" title="Batalkan / koreksi" onclick="batalTrx('${t.id}')">${ikon('xcircle', 'sm')}</button>`) : (t.buktiId ? `<button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${t.buktiId}')">${ikon('eye', 'sm')}</button>` : '')
+        kas: !kas, aksi: t => {
+          const st = t.jenis === 'serah_terima' || t.jenis === 'alokasi';
+          const byr = String(t.ref).startsWith('BYR');
+          const rev = t.revisi ? `<span class="badge info" title="Pernah direvisi">${ikon('edit', 'sm')} ${t.revisi}x</span>` : '';
+          if (bend && t.status !== 'dibatalkan' && t.jenis !== 'saldo_awal') {
+            if (st && t.status === 'diusulkan' && t.tujuan === u.kas) return `<button class="btn btn-accent btn-sm" onclick="konfSerah('${t.id}',true,this)">Terima</button>`;
+            if (st && t.status === 'diusulkan' && !byr) return `<button class="btn btn-ghost btn-sm" title="Batalkan usulan" onclick="batalTrx('${t.id}')">${ikon('xcircle', 'sm')}</button>`;
+            if (st && byr && t.status === 'diusulkan') return `<span class="badge proses" title="Titipan dari pembayaran ${esc(t.ref)}">Titipan</span>`;
+            if (!st && t.kas === u.kas && !byr) return rev + `<button class="btn btn-ghost btn-sm" title="Revisi (salah input)" onclick="formRevisiTrx(_trx.find(x=>x.id==='${t.id}'))">${ikon('edit', 'sm')}</button><button class="btn btn-ghost btn-sm" title="Batalkan" onclick="batalTrx('${t.id}')">${ikon('xcircle', 'sm')}</button>`;
+          }
+          return rev + (t.buktiId ? `<button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${t.buktiId}')">${ikon('eye', 'sm')}</button>` : '');
+        }
       })}</div>`;
       $$('[data-k]', el).forEach(b => b.onclick = () => { kas = b.dataset.k; el.innerHTML = loader(); muat(); });
-      $('#tx-xls').onclick = () => eksporExcel(trx.map(t => ({ Tanggal: t.tanggal, ID: t.id, Kas: t.kasLabel, Jenis: t.jenis, Kategori: t.kategori, Uraian: t.uraian, Nominal: t.nominal, Status: t.status, Pencatat: t.dicatatOleh })), 'Buku_Kas_' + (kas || 'semua') + '_' + hariIni() + '.xlsx', 'Mutasi');
+      $('#tx-xls').onclick = () => eksporExcel(trx.map(t => ({ Tanggal: t.tanggal, ID: t.id, Kas: t.kasLabel, Jenis: t.jenis, Kategori: t.kategori, Uraian: t.uraian, Nominal: t.nominal, Status: t.status, Pencatat: t.dicatatOleh, Revisi: t.revisi || 0 })), 'Buku_Kas_' + (kas || 'semua') + '_' + hariIni() + '.xlsx', 'Mutasi');
       if ($('#tx-sa')) $('#tx-sa').onclick = () => formSaldoAwal(r);
       if ($('#tx-in')) $('#tx-in').onclick = () => formTrx('masuk');
       if ($('#tx-out')) $('#tx-out').onclick = () => formTrx('keluar');
       if ($('#tx-st')) $('#tx-st').onclick = formSerahTerima;
+      if ($('#tx-jmp')) $('#tx-jmp').onclick = formJimpitan;
+      if ($('#tx-snt')) $('#tx-snt').onclick = formSantunan;
+      pasangPosisiKas(el);
     };
     await muat();
   }
 });
+
+/** v1.5: posisi Kas Umum — keseluruhan, untuk bulan berikutnya, dan kas aktual yang bisa dipakai */
+let _posisiKas = 'keseluruhan';
+function kartuPosisiKas(r) {
+  const depan = (r.saldoMukaWarga || 0) + (r.dalamProses || 0);
+  const aktual = r.saldo - depan;
+  const opsi = {
+    keseluruhan: ['Saldo kas keseluruhan', r.saldo, 'Semua uang ' + esc(r.label) + ' yang Anda pegang saat ini.'],
+    depan: ['Kas untuk bulan berikutnya', depan, 'Uang yang sudah ada peruntukannya: saldo di muka warga (kelebihan bayar untuk tagihan bulan depan) dan titipan/serah terima yang belum diserahkan ke kas lain.'],
+    aktual: ['Kas aktual (bisa dipakai)', aktual, 'Keseluruhan dikurangi kas untuk bulan berikutnya. Inilah uang yang aman dipakai untuk operasional.']
+  };
+  const [jdl, nilai, ket] = opsi[_posisiKas];
+  return `<div class="card mb-2" id="posisi-kas"><div class="card-h"><h3>${ikon('wallet')} Posisi ${esc(r.label)}</h3>
+    <div class="seg">${[['keseluruhan', 'Keseluruhan'], ['depan', 'Bulan berikutnya'], ['aktual', 'Aktual']].map(([k, l]) => `<button type="button" data-pos="${k}" class="${k === _posisiKas ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="row between top"><div><div class="small muted">${jdl}</div><div class="mono" style="font-size:30px;font-weight:700;${nilai < 0 ? 'color:var(--danger)' : ''}">${rp(nilai)}</div><p class="small muted mb-0" style="max-width:520px">${ket}</p></div>
+    <dl class="kv" style="min-width:260px;margin:0"><dt>Keseluruhan</dt><dd class="mono right">${rp(r.saldo)}</dd><dt>Saldo di muka warga</dt><dd class="mono right">−${rp(r.saldoMukaWarga || 0)}</dd><dt>Titipan belum diserahkan</dt><dd class="mono right">−${rp(r.dalamProses || 0)}</dd><dt><b>Aktual</b></dt><dd class="mono right"><b>${rp(aktual)}</b></dd></dl></div></div>`;
+}
+function pasangPosisiKas(root) {
+  $$('[data-pos]', root).forEach(b => b.onclick = () => {
+    _posisiKas = b.dataset.pos;
+    const kartu = $('#posisi-kas', root); if (!kartu) return;
+    api('ringkasanKas').then(ring => { const r = ring.find(x => x.kas === 'umum'); if (!r) return; kartu.outerHTML = kartuPosisiKas(r); pasangPosisiKas(root); });
+  });
+}
+
+/** v1.5: jimpitan mingguan dicatat dari menu Buku Kas */
+async function formJimpitan() {
+  const set = (await api('getPengaturan')).nilai;
+  const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  const senin = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const m = modal({ judul: 'Catat Jimpitan Mingguan', ikonJudul: 'coins', isi: `<div class="alert info mb-2">${ikon('info')}<div>Isi <b>total uang jimpitan satu RT</b> yang diambil pengurus dari kotak di setiap rumah minggu ini (bukan per rumah).</div></div>
+    <form id="jm-f">${formHTML([
+      { n: 'Minggu_Mulai', l: 'Awal minggu', t: 'date', v: senin, req: true },
+      { n: 'Total', l: 'Total jimpitan (Rp)', t: 'number', v: set.JIMPITAN_MINGGUAN !== '0' ? set.JIMPITAN_MINGGUAN : '', req: true },
+      { n: 'Keterangan', l: 'Keterangan (opsional)', t: 'textarea', full: true, ph: 'Contoh: diambil oleh petugas ronda Sabtu malam' }
+    ])}</form>`, kaki: `<button class="btn btn-outline" data-x>Batal</button><button class="btn btn-primary" id="jm-ok">${ikon('check')} Simpan</button>` });
+  $('[data-x]', m.el).onclick = m.tutup;
+  $('#jm-ok', m.el).onclick = () => { const f = $('#jm-f', m.el); if (!validasiForm(f)) return; sibuk($('#jm-ok', m.el), async () => { try { const r = await api('catatJimpitan', await bacaForm(f)); m.tutup(); toast(r.pesan); router(); } catch (e) { gagal(e); } }); };
+}
+
+/** v1.5: santunan / penjengukan Kas Sosial dengan pilihan Blok & No rumah dan keperluan */
+const KEPERLUAN_SOSIAL = ['Jenguk keluarga sakit dirawat', 'Santunan keluarga meninggal', 'Bantuan sosial lainnya'];
+async function formSantunan() {
+  const rumah = await daftarRumah();
+  const blok = [...new Set(rumah.map(r => r.blok))];
+  const m = modal({ judul: 'Santunan / Penjengukan', ikonJudul: 'heart', besar: true, isi: `<form id="sn-f">${formHTML([
+    { n: 'Tanggal', l: 'Tanggal', t: 'date', v: hariIni(), req: true },
+    { n: 'Jenis_Bantuan', l: 'Keperluan', t: 'select', o: KEPERLUAN_SOSIAL, req: true },
+    { n: 'blok', l: 'Blok', t: 'select', o: [['', 'Pilih blok…']].concat(blok.map(b => [b, 'Blok ' + b])), req: true },
+    { n: 'ID_Rumah', l: 'No. rumah', t: 'select', o: [['', 'Pilih blok dulu']], req: true },
+    { n: 'Nama_Penerima', l: 'Nama warga yang dijenguk / almarhum', req: true }, { n: 'Nominal', l: 'Nominal (Rp)', t: 'number', req: true },
+    { n: 'Tujuan', l: 'Keterangan (rumah sakit, hubungan keluarga, dll.)', t: 'textarea', full: true },
+    { n: 'file', l: 'Bukti / foto (opsional)', t: 'file', full: true }
+  ])}<div id="sn-info" class="mt-2"></div></form>`, kaki: `<button class="btn btn-outline" data-x>Batal</button><button class="btn btn-primary" id="sn-ok">${ikon('check')} Simpan</button>` });
+  const f = $('#sn-f', m.el);
+  $('[data-x]', m.el).onclick = m.tutup;
+  const selNo = $('[name=ID_Rumah]', f);
+  $('[name=blok]', f).onchange = e => { selNo.innerHTML = '<option value="">Pilih nomor…</option>' + rumah.filter(r => r.blok === e.target.value).map(r => `<option value="${esc(r.id)}">No. ${esc(r.no)}${r.kepala ? ' — ' + esc(r.kepala) : ''}</option>`).join(''); $('#sn-info', m.el).innerHTML = ''; };
+  const cekJenguk = async () => {
+    const box = $('#sn-info', m.el); if (!selNo.value) { box.innerHTML = ''; return; }
+    const r = rumah.find(x => x.id === selNo.value);
+    if (r && !$('[name=Nama_Penerima]', f).value) $('[name=Nama_Penerima]', f).value = r.kepala || '';
+    try {
+      const per = periodeSosial($('[name=Tanggal]', f).value || hariIni());
+      const d = await api('listRekapSosial', { rumah: selNo.value, dari: per[0], sampai: per[1] }, { segar: true });
+      const n = d.data.filter(x => x.jenguk).length;
+      box.innerHTML = `<div class="alert ${n >= d.batas ? 'warn' : 'info'}">${ikon(n >= d.batas ? 'alert' : 'info')}<div>Periode ${esc(labelPeriodeSosial(per))}: rumah ini sudah <b>${n} kali</b> menerima penjengukan/santunan (maksimal ${d.batas}).${d.data.length ? '<br><span class="small">' + d.data.map(x => esc(tgl(x.tanggal, true)) + ' · ' + esc(x.jenis)).join('<br>') + '</span>' : ''}</div></div>`;
+    } catch (e) { box.innerHTML = ''; }
+  };
+  selNo.onchange = cekJenguk; $('[name=Tanggal]', f).onchange = cekJenguk;
+  const kirim = async alasanLewat => {
+    const d = await bacaForm(f); delete d.blok; d.Nominal = Number(d.Nominal); if (alasanLewat) d.alasanLewat = alasanLewat;
+    return api('catatBansos', d);
+  };
+  $('#sn-ok', m.el).onclick = () => { if (!validasiForm(f)) return; sibuk($('#sn-ok', m.el), async () => {
+    try { const r = await kirim(); m.tutup(); toast(r.pesan); router(); }
+    catch (e) {
+      if (e.kode !== 'BATAS_JENGUK') return gagal(e);
+      const al = await mintaTeks('Melebihi batas 2x per periode', e.message, { ya: 'Tetap catat', placeholder: 'Alasan, contoh: keputusan rapat pengurus' });
+      if (!al) return;
+      try { const r = await kirim(al); m.tutup(); toast(r.pesan); router(); } catch (e2) { gagal(e2); }
+    }
+  }); };
+}
+function periodeSosial(t) { const y = Number(String(t).substr(0, 4)), mo = Number(String(t).substr(5, 2)); const a = mo >= 7 ? y : y - 1; return [a + '-07-01', (a + 1) + '-06-30']; }
+function labelPeriodeSosial(p) { return 'Juli ' + p[0].substr(0, 4) + ' – Juni ' + p[1].substr(0, 4); }
+
+/** v1.5: revisi transaksi kas manual setelah tercatat (salah input) */
+function formRevisiTrx(t) {
+  if (!t) return;
+  const m = modal({ judul: 'Revisi Transaksi', ikonJudul: 'edit', isi: `<div class="alert info mb-2">${ikon('info')}<div>Perubahan tercatat di log dan dapat dilihat Ketua RT &amp; Sekretaris. ${t.revisi ? 'Transaksi ini sudah direvisi ' + t.revisi + 'x.' : ''}</div></div>
+    <div class="small muted mb-1 mono">${esc(t.id)} · ${t.jenis === 'masuk' ? 'Pemasukan' : 'Pengeluaran'}</div>
+    <form id="rv-f">${formHTML([
+      { n: 'Tanggal', l: 'Tanggal', t: 'date', v: t.tanggal, req: true }, { n: 'Nominal', l: 'Nominal (Rp)', t: 'number', v: t.nominal, req: true },
+      { n: 'Kategori', l: 'Kategori', v: t.kategori }, { n: 'Uraian', l: 'Uraian', t: 'textarea', v: t.uraian, full: true },
+      { n: 'alasan', l: 'Alasan revisi', t: 'textarea', req: true, full: true, ph: 'Contoh: salah ketik nominal, seharusnya 85.000' }
+    ])}</form>`, kaki: `<button class="btn btn-outline" data-x>Batal</button><button class="btn btn-primary" id="rv-ok">${ikon('check')} Simpan revisi</button>` });
+  $('[data-x]', m.el).onclick = m.tutup;
+  $('#rv-ok', m.el).onclick = () => { const f = $('#rv-f', m.el); if (!validasiForm(f)) return; sibuk($('#rv-ok', m.el), async () => { try { const d = await bacaForm(f); d.id = t.id; d.Nominal = Number(d.Nominal); const r = await api('revisiTransaksi', d); m.tutup(); toast(r.pesan); router(); } catch (e) { gagal(e); } }); };
+}
 function formTrx(jenis) {
-  const kat = jenis === 'masuk' ? ['Sumbangan langsung', 'Donasi', 'Hibah', 'Lainnya'] : ['Operasional', 'Kebersihan', 'Keamanan', 'Perbaikan fasilitas', 'Kegiatan RT', 'Lainnya'];
-  const m = modal({ judul: jenis === 'masuk' ? 'Catat Pemasukan' : 'Catat Pengeluaran', ikonJudul: 'wallet', isi: `<form id="tx-f">${formHTML([
+  const k = Sesi.user.kas;
+  const kat = jenis === 'masuk'
+    ? (k === 'sosial' ? ['Sumbangan warga', 'Donasi', 'Lainnya'] : k === 'jimpitan' ? ['Jimpitan tambahan', 'Sumbangan langsung', 'Lainnya'] : ['Sumbangan langsung', 'Donasi', 'Hibah', 'Lainnya'])
+    : (k === 'sosial' ? ['Pembelian bingkisan / parsel', 'Karangan bunga', 'Transportasi penjengukan', 'Lainnya'] : ['Operasional', 'Kebersihan', 'Keamanan', 'Perbaikan fasilitas', 'Kegiatan RT', 'Lainnya']);
+  const m = modal({ judul: jenis === 'masuk' ? (k === 'sosial' ? 'Dana Masuk Kas Sosial' : 'Catat Pemasukan') : (k === 'sosial' ? 'Pengeluaran Lain Kas Sosial' : 'Catat Pengeluaran'), ikonJudul: 'wallet', isi: `<form id="tx-f">${formHTML([
     { n: 'Tanggal', l: 'Tanggal', t: 'date', v: hariIni(), req: true }, { n: 'Nominal', l: 'Nominal (Rp)', t: 'number', req: true },
     { n: 'Kategori', l: 'Kategori', t: 'select', o: kat }, { n: jenis === 'masuk' ? 'Sumber' : 'Tujuan', l: jenis === 'masuk' ? 'Sumber dana' : 'Dibayarkan kepada' },
     { n: 'Uraian', l: 'Uraian', t: 'textarea', req: true, full: true }, { n: 'file', l: 'Bukti / nota (opsional)', t: 'file', full: true }
@@ -376,16 +627,20 @@ daftarHalaman('laporan', {
           <tr><td data-l="Tanggal">${esc(tgl(L.dari, true))}</td><td data-l="Uraian"><i>Saldo awal</i></td><td data-l="Pemasukan" class="money">-</td><td data-l="Pengeluaran" class="money">-</td><td data-l="Saldo" class="money">${rp(L.saldoAwal)}</td></tr>
           ${L.transaksi.map(t => `<tr><td data-l="Tanggal" class="nowrap">${esc(tgl(t.tanggal, true))}<div class="sub mono">${esc(t.id)}</div></td><td data-l="Uraian">${esc(t.uraian)}<div class="sub">${esc(t.kategori)} · ${esc(t.oleh)}</div></td><td data-l="Pemasukan" class="money plus">${t.masuk ? '+' + rp(t.masuk) : '-'}</td><td data-l="Pengeluaran" class="money minus">${t.keluar ? '−' + rp(t.keluar) : '-'}</td><td data-l="Saldo" class="money">${rp(t.saldo)}</td></tr>`).join('')}
           <tr style="background:#F8FAFC"><td colspan="2" data-l=""><b>Total</b></td><td data-l="Pemasukan" class="money"><b>${rp(L.pemasukan)}</b></td><td data-l="Pengeluaran" class="money"><b>${rp(L.pengeluaran)}</b></td><td data-l="Saldo akhir" class="money"><b>${rp(L.saldoAkhir)}</b></td></tr></tbody></table></div></div>
+        <div id="lp-tambah"></div>
         <div class="card mt-3"><div class="card-h"><h3>${ikon('shield')} Lembar pengesahan</h3></div><div class="grid g-2"><div class="center"><div class="small muted">Petugas pencatat (${esc(L.jabatanPetugas)})</div><div style="height:56px"></div><b style="text-decoration:underline">${esc(L.petugas || '(belum diatur)')}</b></div><div class="center"><div class="small muted">Mengesahkan, Ketua RT</div><div style="height:56px"></div><b style="text-decoration:underline">${esc(L.ketua || '(belum diatur)')}</b></div></div><p class="small muted center mt-2 mb-0">Tanda tangan dibubuhkan manual pada dokumen cetak.</p></div>`;
+        muatTambahanLaporan(kas, dari, sampai);
       } catch (e) { $('#lp-isi').innerHTML = errorBox(e); }
     };
     el.innerHTML = kepala('Laporan Keuangan', bend ? 'Laporan ' + esc(LABEL_KAS[u.kas]) + ' siap cetak dan unduh.' : 'Laporan empat kas lingkungan.' + (u.peran === 'sekretaris' ? ' (baca saja)' : ''),
       `<button class="btn btn-outline" id="lp-pdf">${ikon('printer')} Unduh PDF</button><button class="btn btn-accent" id="lp-xls">${ikon('download')} Unduh Excel</button>`) + `
     ${!bend ? `<div class="tabs mb-2">${Object.keys(LABEL_KAS).map(k => `<button class="tab ${k === kas ? 'on' : ''}" data-k="${k}">${LABEL_KAS[k]}</button>`).join('')}</div>` : ''}
     <div class="card mb-2"><div class="row"><div class="tabs">${[['bulan', 'Bulan ini'], ['lalu', 'Bulan lalu'], ['triwulan', 'Triwulan ini'], ['tahun', 'Tahun ini']].map(([k, l]) => `<button class="tab ${k === 'bulan' ? 'on' : ''}" data-p="${k}">${l}</button>`).join('')}</div>
-      <div class="row grow rentang"><input type="date" class="input" id="lp-dari" value="${dari}" aria-label="Dari tanggal"><span>s.d.</span><input type="date" class="input" id="lp-sampai" value="${sampai}" aria-label="Sampai tanggal"><button class="btn btn-primary" id="lp-go">${ikon('search')} Terapkan</button></div></div></div>
+      <div class="row grow rentang"><input type="date" class="input" id="lp-dari" value="${dari}" aria-label="Dari tanggal"><span>s.d.</span><input type="date" class="input" id="lp-sampai" value="${sampai}" aria-label="Sampai tanggal"><button class="btn btn-primary" id="lp-go">${ikon('search')} Terapkan</button></div></div>
+      <div class="row mt-1 ${kas === 'sosial' ? '' : 'hidden'}" id="lp-sos-w"><label for="lp-sos" class="small muted">Periode Kas Sosial (Juli–Juni)</label><select id="lp-sos" class="input" style="width:auto;min-height:40px"><option value="">Pilih periode…</option>${opsiPeriodeSosial().map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div></div>
     <div id="lp-isi"></div>`;
-    $$('[data-k]', el).forEach(b => b.onclick = () => { kas = b.dataset.k; $$('[data-k]', el).forEach(x => x.classList.toggle('on', x === b)); muat(); });
+    $$('[data-k]', el).forEach(b => b.onclick = () => { kas = b.dataset.k; $$('[data-k]', el).forEach(x => x.classList.toggle('on', x === b)); $('#lp-sos-w').classList.toggle('hidden', kas !== 'sosial'); muat(); });
+    $('#lp-sos').onchange = e => { if (!e.target.value) return; [dari, sampai] = e.target.value.split('|'); $('#lp-dari').value = dari; $('#lp-sampai').value = sampai; $$('[data-p]', el).forEach(x => x.classList.remove('on')); muat(); };
     $$('[data-p]', el).forEach(b => b.onclick = () => { [dari, sampai] = preset[b.dataset.p]; $('#lp-dari').value = dari; $('#lp-sampai').value = sampai; $$('[data-p]', el).forEach(x => x.classList.toggle('on', x === b)); muat(); });
     $('#lp-go').onclick = () => { dari = $('#lp-dari').value; sampai = $('#lp-sampai').value; $$('[data-p]', el).forEach(x => x.classList.remove('on')); muat(); };
     $('#lp-pdf').onclick = () => sibuk($('#lp-pdf'), async () => { try { const f = await api('laporanKasPdf', { kas, dari, sampai }); unduhBlob(b64Blob(f.base64, f.mime), f.nama); } catch (e) { gagal(e); } });
@@ -397,6 +652,79 @@ daftarHalaman('laporan', {
     muat();
   }
 });
+
+// ============================================================
+// v1.5 — TAMBAHAN LAPORAN: periode Kas Sosial, rekap penjengukan, rekap iuran pembangunan per rumah
+// ============================================================
+function opsiPeriodeSosial() {
+  const kini = periodeSosial(hariIni());
+  const a0 = Number(kini[0].substr(0, 4));
+  const out = [];
+  for (let a = a0 + 1; a >= Math.max(2024, a0 - 3); a--) out.push([a + '-07-01|' + (a + 1) + '-06-30', 'Juli ' + a + ' – Juni ' + (a + 1) + (a === a0 ? ' (berjalan)' : '')]);
+  return out;
+}
+async function muatTambahanLaporan(kas, dari, sampai) {
+  const box = $('#lp-tambah'); if (!box) return;
+  const p = Sesi.user.peran;
+  if (kas === 'sosial' && (p === 'bend_sosial' || p === 'ketua')) return rekapSosialLaporan(box, dari, sampai);
+  if (kas === 'pembangunan' && (p === 'bend_pembangunan' || p === 'ketua' || p === 'sekretaris')) return rekapIuranLaporan(box, kas);
+  box.innerHTML = '';
+}
+async function rekapSosialLaporan(box, dari, sampai) {
+  let rumah = '', blokSel = '';
+  const daftar = await daftarRumah().catch(() => []);
+  const blok = [...new Set(daftar.map(r => r.blok))];
+  const muat = async () => {
+    $('#rs-isi', box).innerHTML = loader();
+    try {
+      const d = await api('listRekapSosial', { dari, sampai, rumah, blok: blokSel });
+      window._rs = d;
+      $('#rs-isi', box).innerHTML = (rumah ? '' : `<div class="small muted" style="padding:0 20px 10px">${d.perRumah.length} rumah · ${d.data.length} penyaluran · total ${rp(d.total)}${d.perRumah.some(x => x.jenguk > d.batas) ? ` · <span class="badge danger">${d.perRumah.filter(x => x.jenguk > d.batas).length} rumah melebihi ${d.batas}x</span>` : ''}</div>`)
+        + (d.data.length ? `<div class="table-wrap"><table class="tbl responsive"><thead><tr><th>#</th><th>Tanggal</th><th>Rumah</th><th>Penerima & keperluan</th><th class="right">Nominal</th><th>Penjengukan</th></tr></thead><tbody>
+        ${d.data.map((x, i) => `<tr><td data-l="#">${i + 1}</td><td data-l="Tanggal" class="nowrap">${esc(tgl(x.tanggal, true))}</td><td data-l="Rumah"><b>${esc(x.rumahLabel)}</b><div class="sub">${esc(x.kepala)}</div></td><td data-l="Penerima">${esc(x.penerima)}<div class="sub">${esc(x.jenis)}${x.keterangan ? ' · ' + esc(x.keterangan) : ''}</div></td><td data-l="Nominal" class="money">${rp(x.nominal)}</td><td data-l="Penjengukan">${x.ke ? `<span class="badge ${x.lewatBatas ? 'danger' : 'info'}">ke-${x.ke} ${x.lewatBatas ? '(lewat batas)' : ''}</span><div class="sub">${esc(x.periode)}</div>` : '—'}</td></tr>`).join('')}</tbody></table></div>`
+          : kosong('Belum ada penyaluran pada rentang ini.', 'heart'));
+    } catch (e) { $('#rs-isi', box).innerHTML = errorBox(e); }
+  };
+  box.innerHTML = `<div class="card flush mt-3"><div class="card-h"><div><h3>${ikon('heart')} Rekap penjengukan & santunan</h3><div class="sub">${esc(tgl(dari))} – ${esc(tgl(sampai))} · urut tanggal · maksimal 2x per rumah per periode Juli–Juni</div></div>
+    <div class="row"><select class="input" id="rs-blok" style="width:auto;min-height:40px"><option value="">Semua rumah</option>${blok.map(b => `<option value="${esc(b)}">Blok ${esc(b)}</option>`).join('')}</select>
+    <select class="input hidden" id="rs-no" style="width:auto;min-height:40px"></select><button class="btn btn-outline btn-sm" id="rs-xls">${ikon('download', 'sm')} Excel</button></div></div><div id="rs-isi"></div></div>`;
+  $('#rs-blok', box).onchange = e => {
+    blokSel = e.target.value; const no = $('#rs-no', box);
+    no.classList.toggle('hidden', !blokSel);
+    no.innerHTML = '<option value="">Semua nomor</option>' + daftar.filter(r => r.blok === blokSel).map(r => `<option value="${esc(r.id)}">No. ${esc(r.no)}${r.kepala ? ' — ' + esc(r.kepala) : ''}</option>`).join('');
+    rumah = ''; muat();
+  };
+  $('#rs-no', box).onchange = e => { rumah = e.target.value; muat(); };
+  $('#rs-xls', box).onclick = () => { const d = window._rs; if (!d) return; eksporExcel(d.data.map((x, i) => ({ No: i + 1, Tanggal: x.tanggal, Rumah: x.rumahLabel, 'Kepala Keluarga': x.kepala, Penerima: x.penerima, Keperluan: x.jenis, Keterangan: x.keterangan, Nominal: x.nominal, 'Penjengukan ke': x.ke || '', Periode: x.periode })), 'Rekap_Kas_Sosial_' + dari + '_' + sampai + '.xlsx', 'Rekap'); };
+  muat();
+}
+async function rekapIuranLaporan(box, kas) {
+  let iuran = '', fSt = '';
+  const muat = async () => {
+    $('#ri-isi', box).innerHTML = loader();
+    try {
+      const d = await api('listRekapIuran', { kas, iuran });
+      window._ri = d;
+      if ($('#ri-iur', box).options.length <= 1) $('#ri-iur', box).innerHTML = `<option value="">Semua tagihan ${esc(d.kasLabel)}</option>` + d.iuran.map(i => `<option value="${esc(i.id)}" ${i.id === iuran ? 'selected' : ''}>${esc(i.nama)}${i.status !== 'Aktif' ? ' (' + esc(i.status) + ')' : ''}</option>`).join('');
+      const rows = d.data.filter(r => !fSt || (fSt === 'sudah' ? r.status !== 'Belum bayar' : r.status === fSt));
+      const g = d.ringkasan;
+      $('#ri-isi', box).innerHTML = `<div class="grid g-4" style="padding:0 20px 12px">${kpiCard('home', 'Rumah ditagih', g.rumah, '')}${kpiCard('check', 'Lunas', g.lunas, '', 'g')}${kpiCard('clock', 'Cicil', g.cicil, '', 'y')}${kpiCard('alert', 'Belum bayar', g.belum, '', 'r')}</div>
+        <div class="small muted" style="padding:0 20px 10px">Terkumpul <b class="mono">${rp(g.terkumpul)}</b> dari target ${rp(g.target)} · ditampilkan ${rows.length} rumah</div>
+        ${rows.length ? `<div class="table-wrap"><table class="tbl responsive"><thead><tr><th>Rumah</th><th class="right">Nominal</th><th class="right">Terbayar</th><th class="right">Sisa</th><th>Bayar</th><th>Status</th></tr></thead><tbody>
+        ${rows.map(r => `<tr><td data-l="Rumah"><b>${esc(r.label)}</b><div class="sub">${esc(r.kepala || '-')}</div></td><td data-l="Nominal" class="money">${rp(r.nominal)}</td><td data-l="Terbayar" class="money">${rp(r.terbayar)}</td><td data-l="Sisa" class="money">${rp(r.sisa)}</td>
+          <td data-l="Bayar"><b>${r.kaliBayar}x</b>${r.terakhir ? `<div class="sub">terakhir ${esc(tgl(r.terakhir, true))}</div>` : ''}${r.riwayat.length ? `<details class="small"><summary style="cursor:pointer">rincian</summary>${r.riwayat.map(b => `<div>${esc(tgl(b.tanggal, true))} · ${rp(b.nominal)}${b.sumber === 'saldo_muka' ? ' (saldo di muka)' : ''}</div>`).join('')}</details>` : ''}</td>
+          <td data-l="Status">${badge(r.status)}${r.beku ? ' <span class="badge">Dihentikan</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : kosong('Tidak ada rumah dengan status ini.', 'home')}`;
+    } catch (e) { $('#ri-isi', box).innerHTML = errorBox(e); }
+  };
+  box.innerHTML = `<div class="card flush mt-3"><div class="card-h"><div><h3>${ikon('hammer')} Rekap pembayaran iuran per rumah</h3><div class="sub">Rumah yang sudah bayar, berapa kali, dan yang belum bayar</div></div>
+    <div class="row"><select class="input" id="ri-iur" style="width:auto;min-height:40px"><option value="">Memuat…</option></select>
+    <div class="seg" id="ri-st">${[['', 'Semua'], ['sudah', 'Sudah bayar'], ['Lunas', 'Lunas'], ['Cicil', 'Cicil'], ['Belum bayar', 'Belum bayar']].map(([k, l]) => `<button type="button" data-st="${k}" class="${k === fSt ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <button class="btn btn-outline btn-sm" id="ri-xls">${ikon('download', 'sm')} Excel</button></div></div><div id="ri-isi"></div></div>`;
+  $('#ri-iur', box).onchange = e => { iuran = e.target.value; muat(); };
+  $$('[data-st]', box).forEach(b => b.onclick = () => { fSt = b.dataset.st; $$('[data-st]', box).forEach(x => x.classList.toggle('on', x === b)); muat(); });
+  $('#ri-xls', box).onclick = () => { const d = window._ri; if (!d) return; eksporExcel(d.data.filter(r => !fSt || (fSt === 'sudah' ? r.status !== 'Belum bayar' : r.status === fSt)).map(r => ({ Rumah: r.label, 'Kepala Keluarga': r.kepala, Nominal: r.nominal, Terbayar: r.terbayar, Sisa: r.sisa, 'Kali Bayar': r.kaliBayar, 'Terakhir Bayar': r.terakhir, Status: r.status, Dihentikan: r.beku ? 'Ya' : '' })), 'Rekap_Iuran_' + (iuran || kas) + '_' + hariIni() + '.xlsx', 'Rekap'); };
+  muat();
+}
 
 // ============================================================
 // KERINGANAN IPL (Ketua RT)
@@ -444,3 +772,97 @@ function tabelWA(rows, aksi) {
     ${rows.map(n => `<tr><td data-l="Waktu" class="mono nowrap">${esc(n.diproses || n.dibuat)}</td><td data-l="Tujuan"><b>${esc(n.nama || '-')}</b><div class="sub mono">${esc(n.nomor || '—')} · ${esc(n.rumahLabel)}</div></td><td data-l="Jenis"><span class="badge info">${esc(n.kode)}</span></td>
       <td data-l="Pesan"><div class="small" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(n.pesan)}">${esc(n.pesan)}</div>${n.status !== 'terkirim' && n.respon ? `<div class="sub err">${esc(n.respon)}</div>` : ''}</td><td data-l="Status">${badge(n.status)}</td>${aksi ? `<td data-l="">${aksi(n)}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : kosong('Belum ada riwayat pengiriman.', 'wa');
 }
+
+// ============================================================
+// v1.5 — IURAN KAS PEMBANGUNAN (Bendahara Kas Pembangunan)
+// Periode aktif, hentikan sementara kapan saja, aktifkan lagi kapan saja.
+// ============================================================
+daftarHalaman('iuran-pembangunan', {
+  judul: 'Iuran Pembangunan', ikon: 'hammer', menu: 'Iuran Pembangunan',
+  render: async el => {
+    const [semua, rumah] = await Promise.all([api('listIuranKhusus'), daftarRumah()]);
+    const rows = semua.filter(i => i.kas === 'pembangunan');
+    window._iurP = rows; window._rmhP = rumah;
+    const per = i => i.mulai && i.selesai ? periodeLabel(i.mulai) + ' – ' + periodeLabel(i.selesai) : (i.jatuhTempo ? 's.d. ' + tgl(i.jatuhTempo, true) : '-');
+    el.innerHTML = kepala('Iuran Kas Pembangunan', 'Iuran sesuai kesepakatan rapat warga (nominal & periode). Warga boleh bayar tunai sekaligus atau dicicil tiap bulan, bisa digabung dengan pembayaran IPL lewat Bendahara Kas Umum. Iuran bisa <b>dihentikan sementara</b> dan <b>diaktifkan lagi</b> kapan saja.',
+      `<button class="btn btn-primary" onclick="formIuranPembangunan()">${ikon('plus')} Iuran baru</button>`) + `
+      ${rows.length ? rows.map((i, n) => `<div class="card mb-2"><div class="card-h"><div><h3>${ikon('hammer')} ${esc(i.nama)}</h3><div class="sub">${esc(per(i))} · ${rp(i.nominal)} per rumah · ${i.sasaran === 'SEMUA' ? 'semua rumah aktif' : i.sasaran.split(',').length + ' rumah'}</div></div>${badge(i.status)}</div>
+        <div class="grid g-4">${kpiCard('receipt', 'Tagihan terbit', i.terbit, i.terbit ? '' : 'belum diterbitkan')}${kpiCard('check', 'Lunas', i.lunas || 0, '', 'g')}${kpiCard('alert', 'Belum bayar', i.belumBayar || 0, '', 'r')}${kpiCard('coins', 'Terkumpul', `<span class="mono" style="font-size:18px">${rp(i.terkumpul)}</span>`, 'dari ' + rp(i.target))}</div>
+        <div class="bar g mt-2"><span style="width:${i.target ? Math.min(100, i.terkumpul / i.target * 100) : 0}%"></span></div>
+        ${i.status === 'Dihentikan' ? `<div class="alert warn mt-2">${ikon('clock')}<div><b>Sedang dihentikan sementara.</b> Sisa tagihan warga dibekukan: tidak ditagih, tidak dihitung tunggakan, dan tidak bisa dibayar sampai diaktifkan lagi. Pembayaran yang sudah masuk tetap aman.</div></div>` : ''}
+        ${(i.riwayatStatus || []).length ? `<details class="small mt-2"><summary style="cursor:pointer">Riwayat stop / aktif (${i.riwayatStatus.length})</summary>${i.riwayatStatus.map(r => `<div class="mt-1">${esc(tglJam(r.t))} · ${r.aksi === 'stop' ? 'Dihentikan' : 'Diaktifkan'} oleh ${esc(r.nama || r.oleh)}${r.alasan ? ' — ' + esc(r.alasan) : ''}</div>`).join('')}</details>` : ''}
+        <div class="row mt-2">
+          ${i.status === 'Aktif' ? `<button class="btn btn-primary btn-sm" onclick="pratinjauTerbit({jenis:'khusus',ID_Iuran:'${i.id}'})">${ikon('receipt', 'sm')} ${i.terbit ? 'Terbitkan untuk rumah baru' : 'Terbitkan tagihan'}</button>
+            <button class="btn btn-danger btn-sm" onclick="statusIuran('${i.id}','stop')">${ikon('clock', 'sm')} Hentikan sementara</button>`
+            : i.status === 'Dihentikan' ? `<button class="btn btn-accent btn-sm" onclick="statusIuran('${i.id}','aktif')">${ikon('refresh', 'sm')} Aktifkan lagi</button>` : `<button class="btn btn-outline btn-sm" onclick="statusIuran('${i.id}','aktif')">${ikon('refresh', 'sm')} Aktifkan</button>`}
+          <button class="btn btn-outline btn-sm" onclick="formIuranPembangunan(_iurP[${n}])">${ikon('edit', 'sm')} Ubah</button>
+          <a class="btn btn-ghost btn-sm" href="#/panel/laporan">${ikon('chart', 'sm')} Rekap per rumah</a></div></div>`).join('')
+        : `<div class="card">${kosong('Belum ada iuran Kas Pembangunan. Buat iuran sesuai hasil rapat warga.', 'hammer')}</div>`}`;
+  }
+});
+function formIuranPembangunan(i = {}) {
+  const sas = i.sasaran && i.sasaran !== 'SEMUA' ? i.sasaran.split(',') : [];
+  const m = modal({ judul: i.id ? 'Ubah Iuran Pembangunan' : 'Iuran Pembangunan Baru', ikonJudul: 'hammer', besar: true, isi: `<form id="ip-f">${formHTML([
+    { n: 'Nama', l: 'Nama iuran', v: i.nama, req: true, full: true, ph: 'Contoh: Iuran Pembangunan Okt 2026 – Nov 2027' },
+    { n: 'Nominal', l: 'Nominal per rumah (Rp)', t: 'number', v: i.nominal, req: true, attr: i.terbit ? 'readonly' : '', hint: i.terbit ? 'Tidak bisa diubah karena tagihan sudah terbit.' : 'Total yang disepakati, boleh dicicil warga.' },
+    { n: 'Mulai_Periode', l: 'Mulai periode', t: 'month', v: i.mulai || periodeIni(), req: true },
+    { n: 'Selesai_Periode', l: 'Selesai periode', t: 'month', v: i.selesai || (i.jatuhTempo ? String(i.jatuhTempo).substr(0, 7) : ''), req: true, hint: 'Jatuh tempo = akhir bulan ini.' }
+  ])}
+    <div class="field mt-2"><label>Sasaran</label><div class="seg"><button type="button" data-s="SEMUA" class="${!sas.length ? 'on' : ''}">Semua rumah aktif</button><button type="button" data-s="PILIH" class="${sas.length ? 'on' : ''}">Rumah tertentu</button></div>
+    <div id="ip-pilih" class="${sas.length ? '' : 'hidden'} mt-1" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px">${(window._rmhP || []).map(r => `<label class="check" style="padding:4px"><input type="checkbox" class="ip-r" value="${esc(r.id)}" ${sas.includes(r.id) ? 'checked' : ''}> Blok ${esc(r.blok)} No. ${esc(r.no)} ${r.kepala ? '— ' + esc(r.kepala) : ''}</label>`).join('')}</div></div></form>`,
+    kaki: `<button class="btn btn-outline" data-x>Batal</button><button class="btn btn-primary" id="ip-ok">${ikon('check')} Simpan</button>` });
+  let mode = sas.length ? 'PILIH' : 'SEMUA';
+  $('[data-x]', m.el).onclick = m.tutup;
+  $$('[data-s]', m.el).forEach(b => b.onclick = () => { mode = b.dataset.s; $$('[data-s]', m.el).forEach(x => x.classList.toggle('on', x === b)); $('#ip-pilih', m.el).classList.toggle('hidden', mode === 'SEMUA'); });
+  $('#ip-ok', m.el).onclick = () => { const f = $('#ip-f', m.el); if (!validasiForm(f)) return; sibuk($('#ip-ok', m.el), async () => {
+    try {
+      const d = await bacaForm(f); if (i.id) d.ID_Iuran = i.id; d.Nominal = Number(d.Nominal);
+      d.Sasaran = mode === 'SEMUA' ? 'SEMUA' : $$('.ip-r:checked', m.el).map(c => c.value);
+      if (mode === 'PILIH' && !d.Sasaran.length) throw new Error('Pilih minimal satu rumah.');
+      const r = await api('simpanIuranPembangunan', d); m.tutup(); toast(r.pesan); router();
+    } catch (e) { gagal(e); }
+  }); };
+}
+async function statusIuran(id, aksi) {
+  const i = (window._iurP || []).find(x => x.id === id) || {};
+  const al = await mintaTeks(aksi === 'stop' ? 'Hentikan Sementara' : 'Aktifkan Lagi',
+    aksi === 'stop' ? 'Alasan menghentikan "' + (i.nama || '') + '" (mis. hasil rapat warga)' : 'Catatan mengaktifkan lagi "' + (i.nama || '') + '"',
+    { ya: aksi === 'stop' ? 'Hentikan' : 'Aktifkan', bahaya: aksi === 'stop', wajib: aksi === 'stop' });
+  if (al === null) return;
+  try { const r = await api('ubahStatusIuran', { id, aksi, alasan: al }); toast(r.pesan, 'ok', 6000); router(); } catch (e) { gagal(e); }
+}
+
+// ============================================================
+// v1.5 — LOG REVISI KEUANGAN (Ketua RT & Sekretaris, baca saja)
+// ============================================================
+const LABEL_AKSI_KEU = {
+  REVISI_TRANSAKSI: 'Revisi transaksi kas', KOREKSI_PEMBAYARAN: 'Koreksi pembayaran warga', BATAL_PEMBAYARAN: 'Pembatalan pembayaran',
+  KOREKSI_TRANSAKSI: 'Pembatalan transaksi kas', BATALKAN_TAGIHAN: 'Pembatalan tagihan', ISI_SALDO_AWAL: 'Isi saldo awal', UBAH_SALDO_AWAL: 'Ubah saldo awal',
+  STOP_IURAN: 'Iuran dihentikan sementara', AKTIFKAN_IURAN: 'Iuran diaktifkan lagi', SANTUNAN_LEWAT_BATAS: 'Santunan melebihi batas 2x', TOLAK_SERAH_TERIMA: 'Serah terima ditolak'
+};
+daftarHalaman('log-keuangan', {
+  judul: 'Log Revisi Keuangan', ikon: 'history', menu: 'Log Revisi Keuangan',
+  render: async el => {
+    const f = { dari: '', sampai: '', aksi: '' };
+    el.innerHTML = kepala('Log Revisi Keuangan', 'Jejak setiap koreksi, revisi, dan pembatalan yang dilakukan bendahara setelah data tercatat. Hanya baca; log tidak dapat diubah atau dihapus.', `<button class="btn btn-outline" id="lk-xls">${ikon('download')} Unduh Excel</button>`) + `
+    <div class="card mb-2"><div class="row"><select class="input" id="lk-a" style="width:auto"><option value="">Semua jenis</option>${Object.keys(LABEL_AKSI_KEU).map(k => `<option value="${k}">${LABEL_AKSI_KEU[k]}</option>`).join('')}</select>
+      <input type="date" class="input" id="lk-d" style="width:auto" aria-label="Dari"><input type="date" class="input" id="lk-s" style="width:auto" aria-label="Sampai"><button class="btn btn-primary" id="lk-go">${ikon('search')} Tampilkan</button></div></div>
+    <div class="card flush" id="lk-tbl"></div>`;
+    const fmt = s => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s || '—'; } };
+    const alasan = l => { try { const b = JSON.parse(l.baru || '{}'); return b.alasan || ''; } catch (e) { return ''; } };
+    const muat = async () => {
+      $('#lk-tbl').innerHTML = loader();
+      try {
+        const r = await api('listLogKeuangan', f, { segar: true });
+        window._lk = r.data;
+        $('#lk-tbl').innerHTML = r.data.length ? `<div class="table-wrap"><table class="tbl responsive"><thead><tr><th>Waktu</th><th>Pelaku</th><th>Perubahan</th><th>Alasan</th><th></th></tr></thead><tbody>
+          ${r.data.map(l => `<tr><td data-l="Waktu" class="mono nowrap">${esc(l.waktu)}</td><td data-l="Pelaku"><b>${esc(l.nama)}</b><div class="sub">${esc(l.peranLabel)}</div></td><td data-l="Perubahan"><span class="badge ${/BATAL|TOLAK|LEWAT/.test(l.aksi) ? 'danger' : 'info'}">${esc(LABEL_AKSI_KEU[l.aksi] || l.aksi)}</span><div class="sub mono">${esc(l.idData)}</div></td><td data-l="Alasan">${esc(alasan(l) || '—')}</td>
+            <td data-l=""><button class="btn btn-ghost btn-sm" onclick="this.closest('tr').nextElementSibling.classList.toggle('hidden')">Lama / baru</button></td></tr>
+            <tr class="hidden"><td colspan="5"><div class="diff"><pre class="old">${esc(fmt(l.lama))}</pre><pre class="new">${esc(fmt(l.baru))}</pre></div></td></tr>`).join('')}</tbody></table></div>` : kosong('Belum ada revisi keuangan.', 'history');
+      } catch (e) { $('#lk-tbl').innerHTML = errorBox(e); }
+    };
+    $('#lk-go').onclick = () => { f.aksi = $('#lk-a').value; f.dari = $('#lk-d').value; f.sampai = $('#lk-s').value; muat(); };
+    $('#lk-xls').onclick = () => eksporExcel((window._lk || []).map(l => ({ Waktu: l.waktu, Pelaku: l.nama, Peran: l.peranLabel, Perubahan: LABEL_AKSI_KEU[l.aksi] || l.aksi, 'ID Data': l.idData, Alasan: alasan(l), 'Nilai Lama': l.lama, 'Nilai Baru': l.baru })), 'Log_Revisi_Keuangan_' + hariIni() + '.xlsx', 'Log');
+    muat();
+  }
+});

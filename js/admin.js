@@ -502,7 +502,7 @@ function formIuran(i = {}) {
   const m = modal({ judul: i.id ? 'Ubah Iuran Khusus' : 'Iuran Khusus Baru', ikonJudul: 'coins', besar: true, isi: `<form id="iu-f">${formHTML([
     { n: 'Nama', l: 'Nama iuran', v: i.nama, req: true, ph: 'THR Petugas, Agustusan, Paving Gang 3' }, { n: 'Nominal', l: 'Nominal per rumah (Rp)', t: 'number', v: i.nominal, req: true, attr: i.terbit ? 'readonly' : '' },
     { n: 'Kas_Tujuan', l: 'Kas tujuan', t: 'select', o: [['umum', 'Kas Umum'], ['pembangunan', 'Kas Pembangunan'], ['sosial', 'Kas Sosial'], ['jimpitan', 'Kas Jimpitan']], v: i.kas, attr: i.terbit ? 'disabled' : '' },
-    { n: 'Jatuh_Tempo', l: 'Jatuh tempo', t: 'date', v: i.jatuhTempo }, { n: 'Status', l: 'Status', t: 'select', o: ['Aktif', 'Selesai', 'Nonaktif'], v: i.status }
+    { n: 'Jatuh_Tempo', l: 'Jatuh tempo', t: 'date', v: i.jatuhTempo }, { n: 'Status', l: 'Status', t: 'select', o: ['Aktif', 'Dihentikan', 'Selesai', 'Nonaktif'], v: i.status, hint: 'Dihentikan = dibekukan sementara (tagihan tidak ditagih), bisa diaktifkan lagi.' }
   ])}
     <div class="field mt-2"><label>Sasaran</label><div class="seg"><button type="button" data-s="SEMUA" class="${!sas.length ? 'on' : ''}">Semua rumah aktif</button><button type="button" data-s="PILIH" class="${sas.length ? 'on' : ''}">Rumah tertentu</button></div>
     <div id="iu-pilih" class="${sas.length ? '' : 'hidden'} mt-1" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px">${window._rmhAll.map(r => `<label class="check" style="padding:4px"><input type="checkbox" class="iu-r" value="${r.id}" ${sas.includes(r.id) ? 'checked' : ''}> Blok ${esc(r.blok)} No. ${esc(r.no)} ${r.kepala ? '— ' + esc(r.kepala) : ''}</label>`).join('')}</div></div></form>`,
@@ -785,5 +785,49 @@ daftarHalaman('penerima-wa', {
     $('#pw-b').onchange = e => { fb = e.target.value; gambar(); };
     $('#pw-s').onchange = e => { fs = e.target.value; gambar(); };
     gambar();
+  }
+});
+
+// ============================================================
+// v1.5 — PENGATURAN NOTIFIKASI WHATSAPP (aktif / nonaktif per jenis)
+// ============================================================
+const INFO_NOTIF = {
+  TAGIHAN_TERBIT: ['Tagihan IPL terbit', 'Dikirim saat Bendahara Kas Umum menerbitkan tagihan IPL bulanan (bila dicentang kirim WA).', 'receipt'],
+  IURAN_KHUSUS_TERBIT: ['Iuran khusus / pembangunan terbit', 'Dikirim saat bendahara menerbitkan tagihan iuran khusus atau iuran pembangunan.', 'hammer'],
+  PENGINGAT_TUNGGAKAN: ['Pengingat tunggakan', 'Pengingat dari menu Kirim Pengingat dan pengingat otomatis terjadwal.', 'clock'],
+  PEMBAYARAN_DITERIMA: ['Pembayaran diterima', 'Dikirim setelah bendahara memverifikasi transfer atau mencatat pembayaran tunai.', 'check'],
+  PEMBAYARAN_DITOLAK: ['Pembayaran ditolak', 'Dikirim saat bukti transfer warga ditolak bendahara.', 'xcircle'],
+  SURAT_STATUS: ['Status surat', 'Dikirim saat pengajuan surat diputuskan atau surat selesai diterbitkan.', 'mail'],
+  PENGUMUMAN_PENTING: ['Siaran pengumuman penting', 'Siaran manual oleh Administrator dari menu Kirim / Siaran WA.', 'megaphone'],
+  AGENDA_BARU: ['Siaran agenda kegiatan', 'Siaran manual oleh Administrator dari menu Kirim / Siaran WA.', 'calendar']
+};
+daftarHalaman('notifikasi', {
+  judul: 'Pengaturan Notifikasi', ikon: 'bell', menu: 'Pengaturan Notifikasi',
+  render: async el => {
+    const [rows, set] = await Promise.all([api('listTemplateWA', {}, { segar: true }), api('getPengaturan', {}, { segar: true })]);
+    const v = set.nilai;
+    const utama = v.NOTIF_WA_AKTIF !== 'TIDAK';
+    const sakelar = (id, on, extra = '') => `<label class="switch" for="${id}"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${extra}><span class="sl"></span></label>`;
+    el.innerHTML = kepala('Pengaturan Notifikasi WhatsApp', 'Aktifkan atau nonaktifkan notifikasi sesuai kebutuhan. Perubahan langsung berlaku untuk pesan berikutnya; pesan yang sudah masuk antrean tetap dikirim. Isi pesan diatur di menu <a href="#/panel/template-wa">Template & Jadwal WA</a>.') + `
+    <div class="card mb-2"><div class="row between"><div class="grow"><h3 style="font-size:17px">${ikon('bell')} Semua notifikasi WhatsApp</h3><p class="small muted mb-0">Sakelar utama. Bila dimatikan, tidak ada pesan WhatsApp baru yang dikirim aplikasi.</p></div>${sakelar('nt-utama', utama)}</div></div>
+    <div class="card mb-2"><div class="row between"><div class="grow"><h3 style="font-size:17px">${ikon('clock')} Pengingat tunggakan otomatis</h3><p class="small muted mb-0">Terkirim otomatis tanggal ${esc(v.PENGINGAT_TANGGAL || '-')} pukul ${esc(v.PENGINGAT_JAM || '-')}.00 WIB. Jadwal diubah di menu <a href="#/panel/pengaturan">Nominal & Pengaturan</a>.</p></div>${sakelar('nt-ingat', v.PENGINGAT_AKTIF === 'YA')}</div></div>
+    <div class="card flush ${utama ? '' : 'locked'}" id="nt-daftar"><div class="card-h"><div><h3>${ikon('list')} Per jenis notifikasi</h3><div class="sub">${rows.filter(r => r.aktif).length} dari ${rows.length} aktif${utama ? '' : ' · sakelar utama sedang mati'}</div></div></div>
+      ${rows.map(r => { const inf = INFO_NOTIF[r.kode] || [r.nama, '', 'message']; return `<div class="list-item" style="padding:14px 20px"><span style="color:var(--navy)">${ikon(inf[2])}</span><div class="grow"><div class="ttl">${esc(inf[0])}</div><div class="small muted">${esc(inf[1])}</div><div class="xs muted mono">${esc(r.kode)}</div></div>${sakelar('nt-' + r.kode, r.aktif, `data-kode="${esc(r.kode)}"`)}</div>`; }).join('')}</div>`;
+    const ubahSetelan = async (kunci, on, cb) => {
+      try { const x = await api('simpanPengaturan', { items: [{ Kunci: kunci, Nilai: on ? 'YA' : 'TIDAK' }] }); toast(x.pesan); router(); }
+      catch (e) { cb.checked = !on; gagal(e); }
+    };
+    $('#nt-utama').onchange = async e => {
+      const on = e.target.checked;
+      if (!on && !await konfirmasi('Matikan <b>semua</b> notifikasi WhatsApp? Warga tidak akan menerima pesan apa pun sampai diaktifkan lagi.', { ya: 'Matikan', bahaya: true })) { e.target.checked = true; return; }
+      ubahSetelan('NOTIF_WA_AKTIF', on, e.target);
+    };
+    $('#nt-ingat').onchange = e => ubahSetelan('PENGINGAT_AKTIF', e.target.checked, e.target);
+    $$('[data-kode]', el).forEach(cb => cb.onchange = async () => {
+      cb.disabled = true;
+      try { const x = await api('aturNotif', { kode: cb.dataset.kode, aktif: cb.checked }); toast(x.pesan); }
+      catch (e) { cb.checked = !cb.checked; gagal(e); }
+      finally { cb.disabled = false; }
+    });
   }
 });
