@@ -48,6 +48,7 @@ function dashWarga(el, d) {
     ${kpiCard('clock', 'Menunggu verifikasi', rp(k.menungguVerifikasi), 'Belum mengurangi tagihan', 'y')}
     ${kpiCard('file', 'Pengajuan surat', d.surat.length, d.surat[0] ? esc(d.surat[0].jenis) + ': ' + esc(d.surat[0].status) : 'Belum ada pengajuan')}
   </div>
+  ${d.kasRT ? kartuKasRTWarga(d.kasRT) : ''}
   <div class="split mt-3">
     <div class="stack">
       <div class="card"><div class="card-h"><h3>${ikon('receipt')} Tagihan belum lunas</h3><a class="btn btn-primary btn-sm" href="#/panel/tagihan-saya">${ikon('upload', 'sm')} Bayar / unggah bukti</a></div>
@@ -67,6 +68,18 @@ function dashWarga(el, d) {
     </div>
   </div>`;
   tipGrafik(el);
+}
+
+/** v1.6: ringkasan saldo 4 kas RT untuk warga yang sudah login (ditampilkan bila diizinkan Administrator) */
+function kartuKasRTWarga(r) {
+  const warna = { umum: '', pembangunan: 'g', jimpitan: 'y', sosial: 'r' };
+  const ik = { umum: 'bank', pembangunan: 'hammer', jimpitan: 'coins', sosial: 'heart' };
+  const total = r.data.reduce((s, k) => s + k.saldo, 0);
+  return `<div class="card mt-3 kas-rt"><div class="card-h"><div><h3>${ikon('wallet')} Ringkasan Saldo Kas RT</h3><div class="sub">Posisi terkini · mutasi ${esc(periodeLabel(r.periode))} · transaksi terkonfirmasi</div></div>
+    <div class="right"><div class="xs muted" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Total 4 kas</div><div class="mono" style="font-size:20px;font-weight:700;color:var(--navy)">${rp(total)}</div></div></div>
+    <div class="grid g-4" style="gap:.75rem">${r.data.map(k => `<div class="card kpi" style="box-shadow:none;padding:14px"><div class="ico ${warna[k.kas] || ''}">${ikon(ik[k.kas] || 'wallet')}</div>
+      <div class="lbl">${esc(k.label)}</div><div class="val mono fit" style="font-size:20px">${rp(k.saldo)}</div>
+      <div class="note"><span style="color:var(--green-deep)">+${rp(k.masuk)}</span> · <span style="color:var(--danger)">−${rp(k.keluar)}</span> bulan ini</div></div>`).join('')}</div></div>`;
 }
 
 /** Transparansi Kas Umum untuk warga: saldo awal, pemasukan, pengeluaran, saldo akhir + grafik 6 bulan */
@@ -116,15 +129,18 @@ function dashAdmin(el, d) {
   $('#sys-segar').onclick = () => muatKapasitas(true);
 }
 
-const VERSI_FRONTEND = '1.5.0';
+const VERSI_FRONTEND = '1.6.0';
 /** Peringatan bila kode Apps Script yang aktif masih versi lama */
 async function cekVersiBackend() {
   try {
+    // v1.6: cukup sekali per sesi browser bila server sudah versi terbaru (tidak memanggil server tiap buka dashboard)
+    try { if (sessionStorage.getItem('rt_versi_ok') === VERSI_FRONTEND) return; } catch (e) { }
     const p = await api('ping');
     const v = String((p && p.versi) || '1.0.0');
     const angka = x => x.split('.').map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
+    if (angka(v) >= angka(VERSI_FRONTEND)) { try { sessionStorage.setItem('rt_versi_ok', VERSI_FRONTEND); } catch (e) { } }
     if (angka(v) < angka(VERSI_FRONTEND) && $('#ver-alert')) {
-      $('#ver-alert').innerHTML = `<div class="alert err mb-2">${ikon('alert')}<div><b>Server (Apps Script) masih versi ${esc(v)}, tampilan sudah versi ${VERSI_FRONTEND}.</b> Beberapa fitur baru (hapus &amp; pulihkan rumah, optimasi kecepatan) belum aktif.<br><span class="small">Buka Apps Script → pastikan isi berkas sudah diganti → <b>Terapkan → Kelola deployment → ikon pensil → Versi: Versi baru → Terapkan</b>. Jangan pilih "Deployment baru".</span></div></div>`;
+      $('#ver-alert').innerHTML = `<div class="alert err mb-2">${ikon('alert')}<div><b>Server (Apps Script) masih versi ${esc(v)}, tampilan sudah versi ${VERSI_FRONTEND}.</b> Beberapa fitur baru (menu Sumbangan, saldo kas di dashboard warga, optimasi kecepatan) belum aktif.<br><span class="small">Buka Apps Script → pastikan isi berkas sudah diganti → <b>Terapkan → Kelola deployment → ikon pensil → Versi: Versi baru → Terapkan</b>. Jangan pilih "Deployment baru".</span></div></div>`;
     }
   } catch (e) { }
 }
@@ -175,7 +191,7 @@ function dashPengurus(el, d) {
   const kasIkon = { umum: 'bank', pembangunan: 'hammer', jimpitan: 'coins', sosial: 'heart' };
   let html = kepala(u.peran === 'ketua' ? 'Dashboard Ketua RT' : u.peran === 'sekretaris' ? 'Dashboard Sekretaris' : 'Dashboard ' + LABEL_KAS[u.kas],
     'Ringkasan data aktual ' + esc(Identitas.data.namaRT || '') + ' per ' + esc(tgl(hariIni())) + '.',
-    BENDAHARA.includes(u.peran) ? (u.peran === 'bend_jimpitan' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('coins')} Jimpitan mingguan</a>` : u.peran === 'bend_sosial' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('heart')} Santunan / penjengukan</a>` : `<a class="btn btn-outline" href="#/panel/catat-tunai">${ikon('plus')} Catat tunai</a>`) + `${u.peran === 'bend_umum' ? `<a class="btn btn-primary" href="#/panel/penerbitan">${ikon('receipt')} Terbitkan IPL ${esc(periodeLabel(periodeIni()).split(' ')[0])}</a>` : ''}` : u.peran === 'ketua' ? `<a class="btn btn-primary" href="#/panel/surat-masuk">${ikon('mail')} Kotak surat</a>` : `<a class="btn btn-primary" href="#/panel/kelola-pengumuman">${ikon('plus')} Pengumuman baru</a>`);
+    BENDAHARA.includes(u.peran) ? (u.peran === 'bend_jimpitan' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('coins')} Jimpitan mingguan</a>` : u.peran === 'bend_sosial' ? `<a class="btn btn-primary" href="#/panel/transaksi">${ikon('heart')} Santunan / penjengukan</a>` : u.peran === 'bend_pembangunan' ? `<a class="btn btn-outline" href="#/panel/sumbangan">${ikon('heart')} Catat sumbangan</a>` : `<a class="btn btn-outline" href="#/panel/catat-tunai">${ikon('plus')} Catat tunai</a>`) + `${u.peran === 'bend_umum' ? `<a class="btn btn-primary" href="#/panel/penerbitan">${ikon('receipt')} Terbitkan IPL ${esc(periodeLabel(periodeIni()).split(' ')[0])}</a>` : ''}` : u.peran === 'ketua' ? `<a class="btn btn-primary" href="#/panel/surat-masuk">${ikon('mail')} Kotak surat</a>` : `<a class="btn btn-primary" href="#/panel/kelola-pengumuman">${ikon('plus')} Pengumuman baru</a>`);
 
   html += `<div class="row between mb-1"><h3 style="font-size:18px">${ikon('bank')} Saldo kas</h3>${u.peran === 'sekretaris' ? '<span class="badge">Baca saja</span>' : ''}</div>
   <div class="grid ${d.kas.length > 1 ? 'g-4' : 'g-3'}">${d.kas.map(k => `<div class="card kpi"><div class="ico">${ikon(kasIkon[k.kas])}</div><div class="lbl">${esc(k.label)}</div><div class="val mono" style="font-size:24px">${rp(k.saldo)}</div>

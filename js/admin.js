@@ -457,13 +457,15 @@ const GRUP_SETELAN = [
   ['Iuran & kas', 'coins', [['IPL_NOMINAL', 'Nominal IPL standar / bulan (Rp)', 'number', true], ['IPL_JATUH_TEMPO_HARI', 'Tanggal jatuh tempo IPL', 'number'], ['JIMPITAN_MINGGUAN', 'Jimpitan mingguan satu RT (Rp)', 'number', true], ['ALOKASI_PEMBANGUNAN', 'Alokasi Kas Umum → Pembangunan per periode (Rp)', 'number', true], ['ALOKASI_SOSIAL', 'Alokasi Kas Umum → Sosial per periode (Rp)', 'number', true], ['REKENING_RT', 'Rekening tujuan transfer', 'text']]],
   ['Surat', 'file', [['FORMAT_NOMOR_SURAT', 'Format nomor surat', 'text']]],
   ['Pengingat & WhatsApp', 'wa', [['PENGINGAT_AKTIF', 'Pengingat tunggakan otomatis', 'yt'], ['PENGINGAT_TANGGAL', 'Tanggal kirim tiap bulan (pisahkan koma)', 'text'], ['PENGINGAT_JAM', 'Jam kirim (WIB, 0–23)', 'number'], ['WA_BATCH', 'Pesan per menit', 'batch'], ['WA_JEDA_MIN', 'Jeda minimum (detik)', 'number'], ['WA_JEDA_MAKS', 'Jeda maksimum (detik)', 'number'], ['WA_LIMIT_HARI', 'Batas pesan per hari', 'number'], ['PORTAL_URL', 'URL portal (tautan di pesan WA)', 'text']]],
-  ['Portal', 'home', [['TAMPILKAN_SALDO_PUBLIK', 'Tampilkan ringkasan saldo 4 kas di beranda publik', 'yt']]]
+  // v1.6: saldo 4 kas tidak lagi tampil di portal publik; Administrator memilih tampil/tidak di dashboard warga (setelah login)
+  ['Dashboard warga', 'home', [['TAMPILKAN_KAS_WARGA', 'Tampilkan ringkasan saldo 4 kas di dashboard warga', 'yt']]]
 ];
 daftarHalaman('pengaturan', {
   judul: 'Nominal & Pengaturan', ikon: 'sliders', menu: 'Nominal & Pengaturan',
   render: async el => {
     const set = await api('getPengaturan');
-    const v = set.nilai, rw = set.riwayat || {};
+    const v = Object.assign({}, set.nilai), rw = set.riwayat || {};
+    if (!v.TAMPILKAN_KAS_WARGA) v.TAMPILKAN_KAS_WARGA = v.TAMPILKAN_SALDO_PUBLIK === 'YA' ? 'YA' : 'TIDAK'; // belum pernah diatur → ikut setelan lama
     el.innerHTML = kepala('Nominal & Pengaturan', 'Semua nilai dapat diubah tanpa mengubah kode. Setiap perubahan memiliki tanggal mulai berlaku dan tercatat di log. Tagihan lama tidak berubah otomatis.') + `<form id="st-f">` +
       GRUP_SETELAN.map(([g, ik, items]) => `<div class="card mb-2"><div class="card-h"><h3>${ikon(ik)} ${esc(g)}</h3></div><div class="form-grid two">${items.map(([k, l, t, berlaku]) => {
         const ri = (rw[k] || []).filter(x => x.mulai > hariIni());
@@ -610,16 +612,20 @@ daftarHalaman('siaran', {
 // ============================================================
 // INTEGRASI FONNTE
 // ============================================================
+let _perangkatFn = null; // v1.6: status perangkat dari server Fonnte disimpan 60 detik (tombol "Cek status" memperbarui)
 daftarHalaman('fonnte', {
   judul: 'Integrasi Fonnte', ikon: 'zap', menu: 'Integrasi Fonnte', pendek: 'Fonnte', cntMerah: true,
   render: async el => {
     let st = '';
-    const [s, r, kontak] = await Promise.all([api('statusFonnte', { cekPerangkat: true }), api('riwayatNotif', { batas: 150 }), api('listKontak')]);
-    const pr = s.perangkat;
+    // v1.6: halaman tampil dulu; pemeriksaan perangkat ke server Fonnte (lambat) menyusul tanpa menahan halaman
+    const [s, r, kontak] = await Promise.all([api('statusFonnte', {}), api('riwayatNotif', { status: '', batas: 150 }), api('listKontak')]);
+    const devBaru = _perangkatFn && Date.now() - _perangkatFn.t < 60000;
+    const pr = devBaru ? _perangkatFn.pr : (s.adaToken ? undefined : null);
+    const kartuDev = pr => kpiCard('zap', 'Status perangkat', pr ? esc(pr.status) : (s.adaToken ? (pr === undefined ? 'Memeriksa…' : '—') : 'Belum ada token'), pr && pr.nomor ? 'Nomor ' + esc(pr.nomor) : (pr && pr.pesan ? esc(pr.pesan) : ''), s.adaToken ? 'g' : 'r')
+      + kpiCard('chart', 'Kuota Fonnte', pr && pr.kuota !== '' && pr.kuota !== undefined ? esc(pr.kuota) : '—', pr && pr.berakhir ? 'Aktif s.d. ' + esc(pr.berakhir) : '');
     const muatRiwayat = async () => { const rr = await api('riwayatNotif', { status: st, batas: 150 }); $('#fn-riw').innerHTML = tabelWA(rr.data, n => n.status === 'gagal' ? `<button class="btn btn-ghost btn-sm" onclick="kirimUlang('${n.id}', true)">${ikon('refresh', 'sm')}</button>` : ''); };
-    el.innerHTML = kepala('Integrasi WhatsApp Gateway (Fonnte)', 'Status gateway, antrean pesan, dan uji kirim. Token tersimpan aman di Script Properties dan hanya tampil tersamar.', `<button class="btn btn-outline" onclick="router()">${ikon('refresh')} Cek status</button><button class="btn btn-primary" id="fn-uji">${ikon('send')} Uji kirim</button>`) + `
-    <div class="grid g-4">${kpiCard('zap', 'Status perangkat', pr ? esc(pr.status) : (s.adaToken ? '—' : 'Belum ada token'), pr && pr.nomor ? 'Nomor ' + esc(pr.nomor) : (pr && pr.pesan ? esc(pr.pesan) : ''), s.adaToken ? 'g' : 'r')}
-      ${kpiCard('chart', 'Kuota Fonnte', pr && pr.kuota !== '' ? esc(pr.kuota) : '—', pr && pr.berakhir ? 'Aktif s.d. ' + esc(pr.berakhir) : '')}
+    el.innerHTML = kepala('Integrasi WhatsApp Gateway (Fonnte)', 'Status gateway, antrean pesan, dan uji kirim. Token tersimpan aman di Script Properties dan hanya tampil tersamar.', `<button class="btn btn-outline" onclick="_perangkatFn=null;router()">${ikon('refresh')} Cek status</button><button class="btn btn-primary" id="fn-uji">${ikon('send')} Uji kirim</button>`) + `
+    <div class="grid g-4"><div id="fn-dev" style="display:contents">${kartuDev(pr)}</div>
       ${kpiCard('message', 'Antrean', s.antrean + (s.tertunda ? ` <small>+${s.tertunda} tertunda</small>` : ''), 'Trigger antrean: ' + (s.triggerAntrean ? 'berjalan' : 'berhenti (antrean kosong)'), 'y')}
       ${kpiCard('send', 'Terkirim hari ini', `${s.terkirimHariIni}<small>/ ${s.limitHari}</small>`, `${s.batch} pesan/menit · jeda ${esc(s.jeda)} dtk`)}</div>
     <div class="card mt-3"><div class="card-h"><h3>${ikon('key')} Token API Fonnte</h3><span class="badge info mono">Script Properties</span></div>
@@ -630,6 +636,10 @@ daftarHalaman('fonnte', {
       <div class="tabs" style="padding:0 20px 12px">${[['', 'Semua'], ['terkirim', 'Terkirim'], ['antre', 'Antre'], ['tertunda', 'Tertunda'], ['gagal', 'Gagal']].map(([k, l]) => `<button class="tab ${k === st ? 'on' : ''}" data-s="${k}">${l}${k ? ` <span class="n">${r.hitung[k] || 0}</span>` : ''}</button>`).join('')}</div><div id="fn-riw"></div></div>
     <div class="card flush mt-3"><div class="card-h"><div><h3>${ikon('users')} Kontak & opt-out</h3><div class="sub">Kontak opt-out tidak menerima siaran (pengumuman/agenda). Tagihan tetap dikirim ke pemilik tagihan.</div></div></div>
       <div class="table-wrap" style="max-height:360px;overflow:auto"><table class="tbl responsive"><thead><tr><th>Rumah</th><th>Nama</th><th>Nomor</th><th>Siaran</th></tr></thead><tbody>${kontak.map(k => `<tr><td data-l="Rumah">${esc(k.rumahLabel)}</td><td data-l="Nama">${esc(k.nama || '-')}</td><td data-l="Nomor" class="mono">${esc(k.nomor)} ${k.valid ? '' : '<span class="badge danger">Tidak valid</span>'}</td><td data-l="Siaran"><label class="check"><input type="checkbox" ${k.optOut ? '' : 'checked'} onchange="optOut('${k.nomor}','${esc(k.nama || '')}','${k.rumah}',!this.checked)"> Terima</label></td></tr>`).join('') || `<tr><td colspan="4">${kosong('Belum ada nomor WA rumah.')}</td></tr>`}</tbody></table></div></div>`;
+    if (s.adaToken && !devBaru) {
+      api('statusFonnte', { cekPerangkat: true }, { segar: true }).then(x => { _perangkatFn = { t: Date.now(), pr: x.perangkat }; const b = $('#fn-dev', el); if (b) b.innerHTML = kartuDev(x.perangkat); })
+        .catch(() => { const b = $('#fn-dev', el); if (b) b.innerHTML = kartuDev(null); });
+    }
     $$('[data-s]', el).forEach(b => b.onclick = () => { st = b.dataset.s; $$('[data-s]', el).forEach(x => x.classList.toggle('on', x === b)); $('#fn-riw').innerHTML = loader(); muatRiwayat(); });
     $('#fn-riw').innerHTML = tabelWA(r.data, n => n.status === 'gagal' ? `<button class="btn btn-ghost btn-sm" onclick="kirimUlang('${n.id}', true)">${ikon('refresh', 'sm')}</button>` : '');
     $('#fn-token').onclick = async () => { const t = await mintaTeks('Ubah Token Fonnte', 'Token API Fonnte', { ya: 'Simpan token' }); if (t) try { const x = await api('simpanTokenFonnte', { token: t }); toast(x.pesan); router(); } catch (e) { gagal(e); } };
@@ -804,7 +814,7 @@ const INFO_NOTIF = {
 daftarHalaman('notifikasi', {
   judul: 'Pengaturan Notifikasi', ikon: 'bell', menu: 'Pengaturan Notifikasi',
   render: async el => {
-    const [rows, set] = await Promise.all([api('listTemplateWA', {}, { segar: true }), api('getPengaturan', {}, { segar: true })]);
+    const [rows, set] = await Promise.all([api('listTemplateWA'), api('getPengaturan')]); // v1.6: tampil instan dari cache, diperbarui di latar
     const v = set.nilai;
     const utama = v.NOTIF_WA_AKTIF !== 'TIDAK';
     const sakelar = (id, on, extra = '') => `<label class="switch" for="${id}"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${extra}><span class="sl"></span></label>`;

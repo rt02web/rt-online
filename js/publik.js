@@ -2,9 +2,30 @@
  * publik.js — Halaman tanpa login: beranda, pengumuman & notulen, agenda, galeri, profil, login.
  */
 
+// v1.6: foto lampiran pengumuman ditampilkan (bukan disembunyikan di tombol "Lampiran")
+const _fotoPengGagal = {};
+function fotoPengumuman(p, mode) {
+  if (!p.lampiranId || _fotoPengGagal[p.lampiranId]) return '';
+  const id = esc(p.lampiranId);
+  return `<figure class="ann-foto ${mode || ''}" onclick="bukaLampiranPublik('${id}')" title="Lihat ukuran penuh"><img ${mode === 'besar' ? '' : 'loading="lazy"'} src="https://drive.google.com/thumbnail?id=${id}&amp;sz=w${mode === 'besar' ? 1600 : 1000}" alt="Foto pengumuman: ${esc(p.judul)}" onerror="fotoPengumumanGagal(this,'${id}','${mode || ''}')"></figure>`;
+}
+/** Foto tidak bisa dimuat langsung (mis. pengumuman khusus warga): di detail, warga yang sudah login memuatnya lewat server */
+async function fotoPengumumanGagal(img, id, mode) {
+  img.onerror = null;
+  const fig = img.closest('figure');
+  if (mode === 'besar' && Sesi.user && !_fotoPengGagal[id]) {
+    try {
+      const f = await api('unduhFile', { id });
+      if (/^image\//.test(f.mime)) { img.src = URL.createObjectURL(b64Blob(f.base64, f.mime)); return; }
+    } catch (e) { }
+  }
+  _fotoPengGagal[id] = true;
+  if (fig) fig.remove();
+}
 function kartuPengumuman(p, ringkas) {
   return `<article class="card ann ${p.prioritas === 'Penting' ? 'penting' : ''}">
     <div class="row between"><span class="row gap-sm">${badge(p.prioritas)}${p.audiens === 'Khusus Warga' ? '<span class="badge">' + ikon('lock', 'sm') + ' Khusus Warga</span>' : ''}</span><span class="mono muted">${esc(tglJam(p.tanggal))}</span></div>
+    ${fotoPengumuman(p, ringkas ? '' : 'penuh')}
     <h3>${esc(p.judul)}</h3>
     <div class="isi" ${ringkas ? '' : 'style="-webkit-line-clamp:unset"'}>${ringkas ? esc(p.isi) : nl2br(p.isi)}</div>
     <div class="foot">${p.lampiranId ? `<button class="btn btn-ghost btn-sm" onclick="bukaLampiranPublik('${esc(p.lampiranId)}')">${ikon('download', 'sm')} Lampiran</button>` : '<span></span>'}
@@ -12,7 +33,7 @@ function kartuPengumuman(p, ringkas) {
   </article>`;
 }
 function bacaPengumuman(p) {
-  modal({ judul: p.judul, ikonJudul: 'megaphone', isi: `<div class="row mb-2">${badge(p.prioritas)}<span class="mono muted">${esc(tglJam(p.tanggal))}</span></div><div style="font-size:17px">${nl2br(p.isi)}</div>${p.lampiranId ? `<button class="btn btn-outline mt-2" onclick="bukaLampiranPublik('${esc(p.lampiranId)}')">${ikon('download')} Buka lampiran</button>` : ''}` });
+  modal({ judul: p.judul, ikonJudul: 'megaphone', isi: `<div class="row mb-2">${badge(p.prioritas)}<span class="mono muted">${esc(tglJam(p.tanggal))}</span></div>${fotoPengumuman(p, 'besar')}<div style="font-size:17px">${nl2br(p.isi)}</div>${p.lampiranId ? `<button class="btn btn-outline mt-2" onclick="bukaLampiranPublik('${esc(p.lampiranId)}')">${ikon('download')} Buka lampiran</button>` : ''}` });
 }
 function bukaLampiranPublik(id) {
   if (Sesi.user) return bukaBerkas(id);
@@ -39,6 +60,60 @@ function linkKalender(a) {
 }
 function fotoKartu(f, judul, tanggal) {
   return `<figure class="photo" style="margin:0"><img loading="lazy" src="${esc(f.url)}" alt="${esc(f.judul || judul)}" onerror="this.style.display='none'"><figcaption class="cap"><b>${esc(judul || f.judul)}</b><small>${esc(tgl(tanggal || f.tanggal))}</small></figcaption></figure>`;
+}
+
+/**
+ * v1.6: slide foto yang bergeser otomatis ke samping, satu foto per langkah.
+ * Geser manual (sentuh/trackpad), tombol ‹ ›, dan titik penanda tetap bisa dipakai. Berhenti saat disentuh/diarahkan kursor,
+ * saat tab tidak terlihat, dan tidak bergerak sendiri bila perangkat meminta "kurangi gerakan".
+ */
+function sliderFoto(fotos, opsi = {}) {
+  if (!fotos || !fotos.length) return '';
+  return `<div class="slider" data-slider data-jeda="${opsi.jeda || 4000}" role="region" aria-roledescription="carousel" aria-label="${esc(opsi.label || 'Slide foto dokumentasi')}">
+    <div class="sl-track" tabindex="0">${fotos.map((f, i) => `<div class="sl-item" role="group" aria-roledescription="slide" aria-label="Foto ${i + 1} dari ${fotos.length}">${opsi.tautan
+      ? `<a href="${esc(String(f.url).replace(/sz=w\d+/, 'sz=w1920'))}" target="_blank" rel="noopener">${fotoKartu(f, f.judul, f.tanggal)}</a>`
+      : fotoKartu(f, f.judul, f.tanggal)}</div>`).join('')}</div>
+    ${fotos.length > 1 ? `<button type="button" class="sl-nav prev" aria-label="Foto sebelumnya">${ikon('left')}</button><button type="button" class="sl-nav next" aria-label="Foto berikutnya">${ikon('right')}</button>
+    <div class="sl-dots">${fotos.map((_, i) => `<button type="button" data-i="${i}" aria-label="Ke foto ${i + 1}"${i ? '' : ' class="on"'}></button>`).join('')}</div>` : ''}
+  </div>`;
+}
+function pasangSlider(root) {
+  (root || document).querySelectorAll('[data-slider]:not([data-siap])').forEach(sl => {
+    sl.dataset.siap = '1';
+    const track = sl.querySelector('.sl-track'), items = [...sl.querySelectorAll('.sl-item')], dots = [...sl.querySelectorAll('.sl-dots button')];
+    if (items.length < 2) return;
+    const jeda = Number(sl.dataset.jeda) || 4000;
+    const kurangiGerak = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let tahan = false, timer = null;
+    const posisi = () => { const x = track.scrollLeft; let best = 0; items.forEach((it, i) => { if (Math.abs(it.offsetLeft - track.offsetLeft - x) < Math.abs(items[best].offsetLeft - track.offsetLeft - x)) best = i; }); return best; };
+    const diUjung = () => track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+    const ke = i => { const n = (i + items.length) % items.length; track.scrollTo({ left: items[n].offsetLeft - track.offsetLeft, behavior: kurangiGerak ? 'auto' : 'smooth' }); };
+    const maju = () => ke(diUjung() ? 0 : posisi() + 1);
+    const tandai = () => { const p = diUjung() ? items.length - 1 : posisi(); dots.forEach((d, i) => d.classList.toggle('on', i === p)); };
+    const jadwal = () => {
+      clearTimeout(timer);
+      if (kurangiGerak) return;
+      timer = setTimeout(() => {
+        if (!document.body.contains(sl)) return; // halaman sudah berganti → berhenti
+        if (!tahan && document.visibilityState === 'visible') maju();
+        jadwal();
+      }, jeda);
+    };
+    let raf = 0;
+    track.addEventListener('scroll', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tandai); }, { passive: true });
+    sl.querySelector('.prev').onclick = () => { ke(posisi() - 1); jadwal(); };
+    sl.querySelector('.next').onclick = () => { maju(); jadwal(); };
+    dots.forEach(d => d.onclick = () => { ke(+d.dataset.i); jadwal(); });
+    const henti = () => { tahan = true; }, lanjut = () => { tahan = false; jadwal(); };
+    sl.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') henti(); });
+    sl.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') lanjut(); });
+    sl.addEventListener('touchstart', henti, { passive: true });
+    sl.addEventListener('touchend', () => setTimeout(lanjut, 2500), { passive: true });
+    sl.addEventListener('focusin', henti);
+    sl.addEventListener('focusout', lanjut);
+    track.addEventListener('keydown', e => { if (e.key === 'ArrowRight') { e.preventDefault(); maju(); } if (e.key === 'ArrowLeft') { e.preventDefault(); ke(posisi() - 1); } });
+    jadwal();
+  });
 }
 
 // ---------------- BERANDA ----------------
@@ -75,17 +150,19 @@ HalamanPublik.beranda = async el => {
       <section><div class="section-h"><div><div class="eyebrow">Kalender warga</div><h2>Agenda Mendatang</h2></div><a href="#/agenda">Kalender lengkap ${ikon('right', 'sm')}</a></div>
         <div class="card">${d.agenda.length ? d.agenda.map(a => itemAgenda(a)).join('') : kosong('Belum ada agenda mendatang.', 'calendar')}</div></section>
       <section><div class="section-h"><div><div class="eyebrow">Akuntabilitas warga</div><h2>Ringkasan Kas RT</h2></div></div>
-        <div class="card">${d.kas ? `<div class="kpi"><div class="lbl">Total saldo terkonsolidasi</div><div class="val">${rp(d.kas.reduce((s, k) => s + k.saldo, 0))}</div></div>
-          ${d.kas.map(k => `<div class="row between list-item"><span>${esc(k.label)}</span><b class="mono">${rp(k.saldo)}</b></div>`).join('')}` : `<p class="muted">Rincian kas dan mutasi tersedia bagi warga setelah login, sesuai prinsip keterbukaan internal RT.</p>`}
-          <a class="btn btn-primary btn-block mt-2" href="#/login">${ikon('shield')} Login untuk laporan kas</a></div></section>
+        <div class="card"><div class="row top">${ikon('lock', 'lg')}<div><b>Khusus warga terdaftar</b><p class="muted mt-1 mb-0">Ringkasan saldo 4 kas (Umum, Pembangunan, Jimpitan, Sosial) serta rincian mutasinya dapat dilihat di dashboard warga setelah login, sesuai prinsip keterbukaan internal RT.</p></div></div>
+          <a class="btn btn-primary btn-block mt-2" href="#/login">${ikon('shield')} Login untuk melihat kas</a></div></section>
     </div>
 
     <section class="section"><div class="section-h"><div><div class="eyebrow">Dokumentasi lingkungan</div><h2>Kebersamaan Warga</h2></div><a href="#/galeri">Lihat semua foto ${ikon('right', 'sm')}</a></div>
-      ${d.galeri.length ? `<div class="grid g-3">${d.galeri.map(g => fotoKartu(g.foto, g.judul, g.tanggal)).join('')}</div>` : `<div class="card">${kosong('Belum ada dokumentasi kegiatan.', 'image')}</div>`}</section>
+      ${(() => { // v1.6: slide otomatis per foto (backend lama: memakai foto sampul tiap kegiatan)
+        const fotos = d.galeriFoto && d.galeriFoto.length ? d.galeriFoto.map(f => ({ url: f.url, judul: f.kegiatan || f.judul, tanggal: f.tanggal })) : d.galeri.map(g => ({ url: g.foto.url, judul: g.judul, tanggal: g.tanggal }));
+        return fotos.length ? sliderFoto(fotos, { label: 'Slide dokumentasi kegiatan warga' }) : `<div class="card">${kosong('Belum ada dokumentasi kegiatan.', 'image')}</div>`; })()}</section>
 
     <section class="section"><div class="cta"><div><span class="pill-tag"><span class="dot"></span>Layanan warga</span><h3>Pusat Aspirasi & Pengaduan Warga</h3><p>Lampu jalan padam, fasilitas rusak, atau ada masukan? Sampaikan lewat menu Pengaduan setelah login, atau hubungi pengurus.</p></div>
       <div class="row">${I.wa ? `<a class="btn btn-accent" target="_blank" rel="noopener" href="https://wa.me/62${String(I.wa).replace(/^0/, '')}">${ikon('wa')} WhatsApp Pengurus</a>` : ''}<a class="btn btn-outline" href="#/profil">${ikon('users')} Susunan Pengurus</a></div></div></section>
   </div>`;
+  pasangSlider(el);
 };
 
 // ---------------- PENGUMUMAN & NOTULEN ----------------
@@ -144,11 +221,15 @@ HalamanPublik.agenda = async el => {
 HalamanPublik.galeri = async el => {
   const d = await apiPublik('publikGaleri');
   const total = d.galeri.reduce((s, g) => s + g.foto.length, 0);
+  // v1.6: sorotan terbaru dalam slide otomatis (maks. 12 foto dari kegiatan terbaru)
+  const sorotan = [].concat(...d.galeri.map(g => g.foto.map(f => ({ url: f.url, judul: g.judul, tanggal: f.tanggal || g.tanggal })))).filter(f => f.url).slice(0, 12);
   el.innerHTML = kepalaPublik('Dokumentasi & Galeri Warga', 'Kilas balik momen kebersamaan, gotong royong, dan kegiatan warga.', `<span class="badge info">${ikon('image', 'sm')} ${total} foto</span>`) +
+    (sorotan.length > 1 ? `<section class="mb-3">${sliderFoto(sorotan, { label: 'Slide foto terbaru', tautan: true })}</section>` : '') +
     (d.galeri.length ? d.galeri.map(g => `<section class="card mb-2"><div class="card-h"><div><span class="badge proses">${esc(periodeLabel(String(g.tanggal).substr(0, 7)))}</span><h3 class="mt-1">${esc(g.judul)}</h3></div><span class="mono muted">${g.foto.length} foto</span></div>
       <div class="grid g-3">${g.foto.map(f => `<a href="${esc(f.url.replace(/sz=w\d+/, 'sz=w1920'))}" target="_blank" rel="noopener">${fotoKartu(f, f.judul, f.tanggal)}</a>`).join('')}</div></section>`).join('')
       : `<div class="card">${kosong('Belum ada dokumentasi kegiatan.', 'image')}</div>`) +
     `<div class="card mt-2"><div class="row top">${ikon('shield')}<div><b>Prinsip & privasi dokumentasi</b><p class="small muted mt-1 mb-0">Dokumentasi diambil pada acara publik lingkungan. Bila ada foto keluarga Anda yang ingin diturunkan, silakan hubungi Sekretaris RT.</p></div></div></div>`;
+  pasangSlider(el);
 };
 
 // ---------------- PROFIL ----------------

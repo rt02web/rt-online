@@ -12,6 +12,7 @@ function tampilKuitansi(k) {
     <table class="tbl mt-2"><thead><tr><th>Rincian</th><th class="right">Nominal</th></tr></thead><tbody>
       ${(k.alokasi || []).map(a => `<tr><td>${esc(a.label)}</td><td class="money">${rp(a.nominal)}</td></tr>`).join('')}
       ${k.saldoMuka ? `<tr><td>Saldo di muka</td><td class="money">${rp(k.saldoMuka)}</td></tr>` : ''}
+      ${k.sumbangan ? `<tr><td>Sumbangan Kas Pembangunan</td><td class="money">${rp(k.sumbangan)}</td></tr>` : ''}
       <tr><td><b>Total diterima</b></td><td class="money"><b>${rp(k.nominal)}</b></td></tr></tbody></table>
     <p class="xs muted mt-2 mb-0">Diverifikasi ${esc(k.petugas || '')} · ${esc(tglJam(k.diverifikasiPada))}. Bukti digital ini sah tanpa tanda tangan.</p></div>`;
   const m = modal({ judul: 'Kuitansi Digital', ikonJudul: 'receipt', isi, kaki: `<button class="btn btn-outline" id="kw-p">${ikon('printer')} Cetak / simpan PDF</button><button class="btn btn-primary" id="kw-x">Tutup</button>` });
@@ -104,11 +105,14 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
   const bagi = {}; tagihan.forEach(t => { bagi[t.id] = t.sisa; });
   let tambahan = 0;
   const gabung = new Set(tagihan.map(t => t.kas)).size > 1;
+  // v1.6: Kas Pembangunan tidak memakai saldo di muka — kelebihan dicatat sebagai sumbangan
+  const keSumbangan = !gabung && kas === 'pembangunan';
+  const lblTambah = keSumbangan ? 'Sumbangan tambahan' : 'Titip untuk bulan berikutnya';
   const hitungTotal = () => Object.keys(bagi).reduce((a, k) => a + (bagi[k] || 0), 0) + tambahan;
   const step1 = () => {
     m.body.innerHTML = langkah(1) + `<p class="small muted mt-0">Atur berapa yang dibayar untuk tiap tagihan. Boleh <b>dicicil</b> (bayar sebagian), dan kelebihan bisa dititip untuk tagihan bulan depan.</p>
       ${tagihan.map(t => `<div class="alok-row" data-id="${esc(t.id)}"><div class="grow"><div style="font-weight:600">${esc(t.label)}</div><div class="small muted">${esc(t.kasLabel)} · sisa ${rp(t.sisa)}</div></div><input type="number" class="input" min="0" step="1" inputmode="numeric" max="${t.sisa}" value="${bagi[t.id] || ''}" placeholder="0" aria-label="Bayar ${esc(t.label)}"></div>`).join('')}
-      <div class="alok-row"><div class="grow"><div style="font-weight:600">${ikon('wallet', 'sm')} Titip untuk bulan berikutnya</div><div class="small muted">Opsional · jadi saldo di muka, otomatis dipakai saat tagihan terbit</div></div><input type="number" class="input" id="wz-tbh" min="0" step="1" inputmode="numeric" value="${tambahan || ''}" placeholder="0"></div>
+      <div class="alok-row"><div class="grow"><div style="font-weight:600">${ikon(keSumbangan ? 'heart' : 'wallet', 'sm')} ${lblTambah}</div><div class="small muted">${keSumbangan ? 'Opsional · dicatat sebagai sumbangan Kas Pembangunan' : 'Opsional · jadi saldo di muka, otomatis dipakai saat tagihan terbit'}</div></div><input type="number" class="input" id="wz-tbh" min="0" step="1" inputmode="numeric" value="${tambahan || ''}" placeholder="0"></div>
       <div class="alok-sum"><div class="row"><span><b>Total transfer</b></span><b class="mono" id="wz-tot">${rp(hitungTotal())}</b></div>${gabung ? `<div class="small muted mt-1">${ikon('info', 'sm')} Pembayaran gabungan beberapa kas diterima dan dicek oleh <b>Bendahara Kas Umum</b>.</div>` : ''}</div>
       <div class="modal-f" style="margin:18px -20px -20px"><button class="btn btn-outline" id="wz-x1">Batal</button><button class="btn btn-primary" id="wz-lanjut">Lanjut transfer ${ikon('right')}</button></div>`;
     $$('.alok-row[data-id]', m.el).forEach(row => {
@@ -123,7 +127,7 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
   const langkah = n => `<div class="langkah" style="margin-top:0">${['Pilih tagihan', 'Transfer', 'Kirim bukti'].map((l, i) => `<div class="${i < n ? 'on' : ''}"><b class="n">${i < n - 1 ? '✓' : i + 1}</b><span>${l}</span></div>`).join('')}</div>`;
   const step2 = () => {
     m.body.innerHTML = langkah(2) + `
-      ${ids.length ? `<div class="small muted mb-1">Tagihan yang dibayar</div>${tagihan.filter(t => bagi[t.id] > 0).map(t => `<div class="row between small" style="padding:4px 0"><span>${esc(t.label)}${bagi[t.id] < t.sisa ? ' <span class="badge proses">cicil</span>' : ''}</span><b class="mono">${rp(bagi[t.id])}</b></div>`).join('')}${tambahan ? `<div class="row between small" style="padding:4px 0"><span>Titip untuk bulan berikutnya</span><b class="mono">${rp(tambahan)}</b></div>` : ''}<hr style="border:0;border-top:1px solid var(--border);margin:8px 0 14px">` : `<div class="alert info mb-2">${ikon('info')}<div>Setoran ini menjadi <b>saldo di muka</b> dan otomatis dipakai untuk tagihan berikutnya.</div></div>`}
+      ${ids.length ? `<div class="small muted mb-1">Tagihan yang dibayar</div>${tagihan.filter(t => bagi[t.id] > 0).map(t => `<div class="row between small" style="padding:4px 0"><span>${esc(t.label)}${bagi[t.id] < t.sisa ? ' <span class="badge proses">cicil</span>' : ''}</span><b class="mono">${rp(bagi[t.id])}</b></div>`).join('')}${tambahan ? `<div class="row between small" style="padding:4px 0"><span>${lblTambah}</span><b class="mono">${rp(tambahan)}</b></div>` : ''}<hr style="border:0;border-top:1px solid var(--border);margin:8px 0 14px">` : `<div class="alert info mb-2">${ikon('info')}<div>Setoran ke Kas Umum / Kas Sosial menjadi <b>saldo di muka</b> dan otomatis dipakai untuk tagihan berikutnya. Setoran ke Kas Pembangunan dicatat sebagai <b>sumbangan</b>.</div></div>`}
       ${ids.length ? `<div class="small muted">Jumlah yang ditransfer</div><div class="salin-box"><span class="v">${rp(total)}</span><button class="btn btn-outline btn-sm" id="wz-c1">${ikon('copy', 'sm')} Salin</button></div>` : ''}
       <div class="small muted">Transfer ke rekening RT</div>
       ${rek ? `<div class="salin-box"><span class="v" style="font-size:16px">${esc(rek)}</span><button class="btn btn-outline btn-sm" id="wz-c2">${ikon('copy', 'sm')} Salin</button></div>` : `<div class="alert warn">${ikon('alert')}<div>Rekening RT belum diatur. Tanyakan ke Bendahara atau bayar tunai.</div></div>`}
@@ -139,9 +143,9 @@ function wizardBayar(ids, total, rek, kas, tagihan) {
     m.body.innerHTML = langkah(3) + `<form id="by-f" class="stack" novalidate>
       ${field({ n: 'file', l: 'Foto / screenshot bukti transfer', t: 'file', req: true, full: true, ph: 'Ketuk untuk memilih foto · JPG/PNG/PDF' })}
       ${formHTML([
-        { n: 'nominal', l: 'Jumlah yang ditransfer (Rp)', t: 'number', v: total || '', req: true, hint: ids.length ? 'Kalau transfer lebih, sisanya jadi saldo di muka. Jumlah tidak boleh kurang dari pembagian di langkah 1.' : '' },
+        { n: 'nominal', l: 'Jumlah yang ditransfer (Rp)', t: 'number', v: total || '', req: true, hint: ids.length ? (keSumbangan ? 'Kalau transfer lebih, sisanya dicatat sebagai sumbangan Kas Pembangunan.' : 'Kalau transfer lebih, sisanya jadi saldo di muka.') + ' Jumlah tidak boleh kurang dari pembagian di langkah 1.' : '' },
         { n: 'tanggal', l: 'Tanggal transfer', t: 'date', v: hariIni(), req: true },
-        ...(ids.length ? [] : [{ n: 'kas', l: 'Untuk kas', t: 'select', o: [['umum', 'Kas Umum'], ['pembangunan', 'Kas Pembangunan'], ['sosial', 'Kas Sosial']], v: kas }]),
+        ...(ids.length ? [] : [{ n: 'kas', l: 'Untuk kas', t: 'select', o: [['umum', 'Kas Umum'], ['pembangunan', 'Kas Pembangunan (sumbangan)'], ['sosial', 'Kas Sosial']], v: kas }]),
         { n: 'pembayar', l: 'Nama pengirim di bukti (opsional)', ph: 'Bila berbeda dengan nama Anda' },
         { n: 'catatan', l: 'Catatan (opsional)', t: 'textarea', full: true }
       ])}</form>
@@ -176,7 +180,7 @@ daftarHalaman('riwayat-bayar', {
     window._byr = rows;
     el.innerHTML = kepala('Riwayat Pembayaran', 'Semua pembayaran rumah Anda beserta status verifikasi.') + `<div class="card flush">${rows.length ? `<div class="table-wrap"><table class="tbl responsive"><thead><tr><th>Tanggal</th><th>Rincian</th><th>Metode</th><th class="right">Nominal</th><th>Status</th><th></th></tr></thead><tbody>
       ${rows.map((p, i) => `<tr><td data-l="Tanggal" class="nowrap">${esc(tglJam(p.tanggal))}<div class="sub mono">${esc(p.id)}</div></td>
-        <td data-l="Rincian">${p.alokasi.length ? p.alokasi.map(a => esc(a.label) + ' ' + rp(a.nominal)).join('<br>') : p.tagihan.map(t => esc(t.label)).join(', ') || 'Saldo di muka'}${p.status === 'Ditolak' ? `<div class="err small mt-1">Ditolak: ${esc(p.alasanTolak)}</div>` : ''}</td>
+        <td data-l="Rincian">${p.alokasi.length ? p.alokasi.map(a => esc(a.label) + ' ' + rp(a.nominal)).join('<br>') : p.tagihan.map(t => esc(t.label)).join(', ') || (p.kas === 'pembangunan' ? 'Sumbangan / setoran Kas Pembangunan' : 'Saldo di muka')}${p.status === 'Ditolak' ? `<div class="err small mt-1">Ditolak: ${esc(p.alasanTolak)}</div>` : ''}</td>
         <td data-l="Metode">${esc(p.metode)}<div class="sub">${esc(p.kasLabel)}</div></td><td data-l="Nominal" class="money">${rp(p.nominal)}</td><td data-l="Status">${badge(p.status)}</td>
         <td data-l="">${p.status === 'Terverifikasi' ? `<button class="btn btn-outline btn-sm" onclick="tampilKuitansi(Object.assign({namaRT:Identitas.data.namaRT, alamatRT:Identitas.data.alamat}, _byr[${i}]))">${ikon('receipt', 'sm')} Kuitansi</button>` : p.buktiId ? `<button class="btn btn-ghost btn-sm" onclick="bukaBerkas('${p.buktiId}')">${ikon('eye', 'sm')} Bukti</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : kosong('Belum ada pembayaran.', 'receipt')}</div>`;
   }

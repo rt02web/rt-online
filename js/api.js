@@ -47,7 +47,8 @@ function cekKonfigurasi() {
 
 // ---------------- Klasifikasi aksi ----------------
 const AKSI_BACA = /^(list|get|detail|ringkasan|dashboard|riwayat|daftar|publik|statistik|cekHapus|laporanKas$|laporanKasPdf$|statusFonnte$|pratinjau|ping$|saya$)/;
-const AKSI_SEGAR = ['statusFonnte', 'pratinjauTagihan', 'pratinjauNotif', 'pratinjauSurat', 'ping', 'unduhFile', 'laporanKasPdf', 'cekHapusRumah', 'listRumahTerhapus', 'saya'];
+// v1.6: statusFonnte (tanpa cek perangkat) kini ringan → boleh tampil dari cache lalu diperbarui di latar
+const AKSI_SEGAR = ['pratinjauTagihan', 'pratinjauNotif', 'pratinjauSurat', 'ping', 'unduhFile', 'laporanKasPdf', 'cekHapusRumah', 'listRumahTerhapus', 'saya'];
 const AKSI_GET = ['publikBeranda', 'publikPengumuman', 'publikAgenda', 'publikGaleri', 'publikProfil', 'daftarBlok', 'ping'];
 const isBaca = a => AKSI_BACA.test(a) || a === 'unduhFile';
 const bolehCache = a => isBaca(a) && AKSI_SEGAR.indexOf(a) < 0;
@@ -231,6 +232,12 @@ async function api(action, data = {}, opsi = {}) {
     } finally { _epoch++; ApiCache.basikan(); jadwalMuatUlang(); }
   }
   const k = ApiCache.kunci(action, data);
+  // v1.6: maksUmur (ms) → pakai cache hanya bila masih semuda itu, selain itu tunggu data terbaru (untuk data uang)
+  if (opsi.maksUmur && bolehCache(action) && !opsi.segar) {
+    const c = ApiCache.ambil(k);
+    if (c && !c.w && Date.now() - c.t < opsi.maksUmur) return salin(c.d);
+    return salin(await ambilServer(k, action, data));
+  }
   if (bolehCache(action) && !opsi.segar) {
     const c = ApiCache.ambil(k);
     if (c) {

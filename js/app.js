@@ -52,9 +52,11 @@ function menuPeran(p) {
     ['Akun', ['akun']]
   ];
   const khusus = { bend_umum: ['tunggakan-lama'], bend_pembangunan: ['iuran-pembangunan', 'tunggakan-lama'] }[p] || [];
+  // v1.6: Bendahara Pembangunan memakai menu Sumbangan (pengganti Catat Bayar Tunai / uang di muka)
+  const tunai = p === 'bend_pembangunan' ? 'sumbangan' : 'catat-tunai';
   return [
     ['Dashboard', ['dashboard']],
-    ['Keuangan & Kas', ['penerbitan', 'verifikasi', 'catat-tunai'].concat(khusus, ['transaksi', 'laporan'])],
+    ['Keuangan & Kas', ['penerbitan', 'verifikasi', tunai].concat(khusus, ['transaksi', 'laporan'])],
     ['Notifikasi', ['siaran', 'riwayat-wa']],
     ['Akun', ['akun']]
   ];
@@ -65,6 +67,7 @@ function bnavPeran(p) {
   if (p === 'ketua') return ['dashboard', 'surat-masuk', 'laporan', 'data-warga'];
   if (p === 'sekretaris') return ['dashboard', 'kelola-pengumuman', 'kelola-agenda', 'surat-masuk'];
   if (p === 'bend_jimpitan') return ['dashboard', 'transaksi', 'laporan', 'verifikasi'];
+  if (p === 'bend_pembangunan') return ['dashboard', 'verifikasi', 'sumbangan', 'transaksi'];
   return ['dashboard', 'verifikasi', 'catat-tunai', 'transaksi'];
 }
 
@@ -196,11 +199,30 @@ function prefetchPeran() {
   const lapBulanIni = kas => ['laporanKas', { kas, dari: periodeIni() + '-01', sampai: hariIni() }]; // v1.4: menu Laporan langsung tampil
   const per = {
     warga: [['listTagihan'], ['ringkasanRumah'], ['getPengaturan'], ['listPembayaran'], ['listSurat'], ['listJenisSurat'], ['detailRumah'], ['listPengaduan'], ['listPerubahan'], ['listNotulen']],
-    ketua: [['listRumah'], ['listSurat'], ['ringkasanKas'], ['listTransaksi', { kas: '', batas: 300 }], ['listPengaduan'], ['listKeringanan'], lapBulanIni('umum')],
-    sekretaris: [['listRumah'], ['listSurat'], ['listGaleri'], ['listNotulen'], ['listPengaduan']],
+    ketua: [['listRumah'], ['listSurat'], ['ringkasanKas'], ['listTransaksi', { kas: '', batas: 300 }], ['listPengaduan'], ['listKeringanan'], lapBulanIni('umum'), ['getPengaturan']],
+    sekretaris: [['listRumah'], ['listSurat'], ['listGaleri'], ['listNotulen'], ['listPengaduan'], ['getPengaturan']],
     admin: [['listRumah'], ['listAkun'], ['getPengaturan'], ['listPengurus'], ['listPerubahan'], ['listIuranKhusus'], ['listJenisSurat'], ['listTemplateWA']]
-  }[p] || [['listRumah'], ['ringkasanKas'], ['listPembayaran', { status: 'Menunggu' }], ['listIuranKhusus'], ['listTagihan', {}], ['listTransaksi', { kas: Sesi.user.kas, batas: 300 }], lapBulanIni(Sesi.user.kas)];
+  }[p] || [['listRumah'], ['ringkasanKas'], ['listPembayaran', { status: 'Menunggu' }], ['listIuranKhusus'], ['listTagihan', {}], ['listTransaksi', { kas: Sesi.user.kas, batas: 300 }], lapBulanIni(Sesi.user.kas), ['getPengaturan']];
   prefetch(umum.concat(per));
+  // v1.6 (gas-scale-turbo): gelombang kedua — menu yang lebih jarang dibuka, dimuat sesudah halaman pertama tenang
+  const lanjut = {
+    ketua: [['riwayatNotif', { status: '', batas: 200 }], ['listGaleri'], ['listNotulen']],
+    sekretaris: [['listAgenda'], ['listPengumuman']],
+    admin: [['riwayatNotif', { status: '', batas: 150 }], ['listKontak'], ['listLog', { halaman: 1, batas: 25, q: '', modul: '', dari: '', sampai: '' }]],
+    bend_umum: [['listTagihan', { kategori: 'KTG-TUNGGAKAN' }], ['riwayatNotif', { status: '', batas: 200 }]],
+    bend_pembangunan: [['listTagihan', { kategori: 'KTG-TUNGGAKAN' }], ['riwayatNotif', { status: '', batas: 200 }], ['listRekapIuran', { kas: 'pembangunan', iuran: '' }]]
+  }[p];
+  if (lanjut) setTimeout(() => { if (Sesi.user && Sesi.user.peran === p) prefetch(lanjut); }, 4000);
+  // v1.6: bendahara — bukti transfer & tagihan antrean verifikasi pertama disiapkan agar menu Verifikasi langsung lengkap
+  if (BENDAHARA.includes(p)) setTimeout(() => {
+    try {
+      const c = ApiCache.ambil(ApiCache.kunci('listPembayaran', { status: 'Menunggu' }));
+      const x = c && Array.isArray(c.d) && c.d[0];
+      if (!x || !Sesi.user || Sesi.user.peran !== p) return;
+      if (x.buktiId && typeof ambilBerkasMemo === 'function') ambilBerkasMemo(x.buktiId).catch(() => { });
+      prefetch([['listTagihanTerbukaRumah', { rumah: x.rumah }]]);
+    } catch (e) { }
+  }, 2500);
 }
 function gambarSide(aktif) {
   const u = Sesi.user;

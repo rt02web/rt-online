@@ -639,3 +639,29 @@ html[data-tema="gelap"] svg.chart text[style*="#1A1A2E"] { fill: var(--ink) !imp
 html[data-tema="gelap"] .kpi .ico.y { background: #3D3410; color: #FCD34D; }
 html[data-tema="gelap"] .kpi .ico.r { background: #451A1A; color: #FCA5A5; }
 html[data-tema="gelap"] .kpi .ico:not(.g):not(.y):not(.r) { background: #15304D; }
+
+/* ---------- v1.6: slide foto otomatis (galeri) & foto pengumuman ---------- */
+.slider { position: relative; }
+.sl-track { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; scrollbar-width: none; border-radius: var(--r-md); outline-offset: 4px; }
+.sl-track::-webkit-scrollbar { display: none; }
+.sl-item { flex: 0 0 86%; scroll-snap-align: start; min-width: 0; }
+.sl-item a { display: block; color: inherit; }
+@media (min-width: 640px) { .sl-item { flex-basis: calc((100% - 16px) / 2); } }
+@media (min-width: 1024px) { .sl-item { flex-basis: calc((100% - 32px) / 3); } }
+.sl-nav { position: absolute; top: calc(50% - 30px); width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: rgba(255, 255, 255, .92); color: var(--navy); display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 14px rgba(1, 33, 59, .18); z-index: 2; }
+.sl-nav:hover { background: #fff; }
+.sl-nav.prev { left: -10px; } .sl-nav.next { right: -10px; }
+@media (max-width: 559px) { .sl-nav { width: 38px; height: 38px; } .sl-nav.prev { left: 4px; } .sl-nav.next { right: 4px; } }
+.sl-dots { display: flex; justify-content: center; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+.sl-dots button { width: 8px; height: 8px; padding: 0; border-radius: 99px; border: 0; background: var(--border-2); cursor: pointer; transition: width .25s, background .25s; }
+.sl-dots button.on { width: 22px; background: var(--navy); }
+@media (prefers-reduced-motion: reduce) { .sl-track { scroll-behavior: auto; } .sl-dots button { transition: none; } }
+.ann-foto { margin: 12px 0 2px; border-radius: var(--r-md); overflow: hidden; background: #DCE5EF; aspect-ratio: 16 / 9; cursor: zoom-in; }
+.ann-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ann-foto.penuh { aspect-ratio: auto; max-height: 420px; }
+.ann-foto.penuh img { height: auto; max-height: 420px; object-fit: contain; }
+.ann-foto.besar { aspect-ratio: auto; margin: 0 0 14px; }
+.ann-foto.besar img { height: auto; max-height: 65vh; object-fit: contain; }
+html[data-tema="gelap"] .ann-foto { background: #1E2A3F; }
+html[data-tema="gelap"] .sl-nav { background: rgba(23, 33, 51, .92); color: #E2E8F0; border-color: #334155; }
+html[data-tema="gelap"] .sl-dots button.on { background: #7FB2E5; }

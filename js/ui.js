@@ -322,10 +322,40 @@ function logoSvg() {
   d.innerHTML = '<svg viewBox="0 0 64 64" width="100%" height="100%" role="img" aria-label="RT02"><rect width="64" height="64" rx="12" fill="#033A65"/><path d="M14 32 32 18l18 14v16H14z" fill="#fff"/><rect x="28" y="36" width="8" height="12" fill="#84C534"/><text x="32" y="60" font-size="9" font-weight="700" fill="#84C534" text-anchor="middle" font-family="Inter,Arial">RT02</text></svg>';
   return d.firstChild;
 }
-/** Foto latar perumahan berlapis: bila unggahan Drive gagal dimuat, otomatis memakai assets/gerbang.png / .jpg */
+/**
+ * Foto latar perumahan: unggahan Drive → assets/gerbang.jpg (ringan) → assets/gerbang.png.
+ * v1.6: hanya SATU foto yang diunduh (dulu semua lapisan ikut diunduh, termasuk PNG ±3 MB).
+ * Bila sumber pertama gagal dimuat, otomatis pindah ke sumber berikutnya; sumber yang berhasil diingat.
+ */
+let _latarOk = (() => { try { return sessionStorage.getItem('rt_latar_ok') || ''; } catch (e) { return ''; } })();
+function sumberLatar() {
+  const semua = Identitas.latar;
+  const ringan = x => /\.(jpe?g|webp)(\?|$)/i.test(x) ? 0 : 1;
+  const drive = semua.filter(x => !/^assets\//.test(x)), lokal = semua.filter(x => /^assets\//.test(x)).sort((a, b) => ringan(a) - ringan(b));
+  return drive.concat(lokal);
+}
 function bgGerbang() {
-  const u = Identitas.latar.map(x => `url('${esc(x)}')`).join(', ');
-  return `<div class="bgimg" style="background-image:${u}"></div>`;
+  const daftar = sumberLatar();
+  const awal = daftar.indexOf(_latarOk) >= 0 ? _latarOk : daftar[0];
+  const id = 'bg' + Math.random().toString(36).slice(2, 8);
+  if (awal !== _latarOk) setTimeout(() => cobaLatar(id, daftar, daftar.indexOf(awal)), 0);
+  return `<div class="bgimg" id="${id}" style="background-image:url('${esc(awal || '')}')"></div>`;
+}
+function cobaLatar(id, daftar, i) {
+  if (i < 0 || i >= daftar.length) return;
+  const img = new Image();
+  img.onload = () => {
+    _latarOk = daftar[i];
+    try { sessionStorage.setItem('rt_latar_ok', _latarOk); } catch (e) { }
+    const el = document.getElementById(id);
+    if (el && i > 0) el.style.backgroundImage = `url("${String(daftar[i]).replace(/"/g, '%22')}")`;
+  };
+  img.onerror = () => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (i + 1 < daftar.length) { el.style.backgroundImage = `url("${String(daftar[i + 1]).replace(/"/g, '%22')}")`; cobaLatar(id, daftar, i + 1); }
+  };
+  img.src = daftar[i];
 }
 
 // ---------------- Grafik sederhana (SVG, dengan tooltip) ----------------

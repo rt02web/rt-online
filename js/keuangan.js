@@ -6,6 +6,16 @@ let _rumahCache = null;
 async function daftarRumah(paksa) { if (!_rumahCache || paksa) _rumahCache = await api('listRumah'); return _rumahCache; }
 function opsiRumah(rumah, kosongLabel = 'Pilih rumah…') { return [['', kosongLabel]].concat(rumah.map(r => [r.id, `Blok ${r.blok} No. ${r.no}${r.kepala ? ' — ' + r.kepala : ''}`])); }
 const isBend = () => BENDAHARA.includes(Sesi.user.peran);
+/** v1.6: isi berkas Drive (bukti transfer) tidak pernah berubah → disimpan sementara di memori (maks 8 berkas) */
+const _berkasMemo = new Map();
+function ambilBerkasMemo(id) {
+  if (_berkasMemo.has(id)) return _berkasMemo.get(id);
+  const p = api('unduhFile', { id });
+  _berkasMemo.set(id, p);
+  p.catch(() => _berkasMemo.delete(id));
+  if (_berkasMemo.size > 8) _berkasMemo.delete(_berkasMemo.keys().next().value);
+  return p;
+}
 
 // ============================================================
 // v1.5 — EDITOR PEMBAGIAN UANG KE TAGIHAN (IPL / pembangunan / lainnya)
@@ -29,7 +39,7 @@ function editorAlokasi(box, tagihan, opsi = {}) {
     const n = nominal(), tot = total(), lebih = n - tot;
     const lain = Object.keys(per).filter(k => k !== kasP);
     $('[data-sum]', box).innerHTML = Object.keys(per).map(k => `<div class="row"><span>${esc(LABEL_KAS[k])}</span><b class="mono">${rp(per[k])}</b></div>`).join('')
-      + `<div class="row"><span>Saldo di muka (untuk bulan berikutnya)</span><b class="mono">${rp(Math.max(0, lebih))}</b></div>`
+      + `<div class="row"><span>${kasP === 'pembangunan' ? 'Sumbangan (kelebihan uang)' : 'Saldo di muka (untuk bulan berikutnya)'}</span><b class="mono">${rp(Math.max(0, lebih))}</b></div>`
       + `<div class="row" style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px"><span><b>Total uang diterima</b></span><b class="mono">${rp(n)}</b></div>`
       + (lebih < 0 ? `<div class="alert err mt-1">${ikon('alert')}<div>Pembagian melebihi uang yang diterima ${rp(-lebih)}.</div></div>` : '')
       + (lain.length ? `<div class="small muted mt-1">${ikon('swap', 'sm')} Bagian ${lain.map(k => esc(LABEL_KAS[k])).join(', ')} dicatat sebagai <b>titipan</b> dan bertambah di kas tersebut setelah bendaharanya mengonfirmasi serah terima.</div>` : '');
@@ -48,7 +58,7 @@ function editorAlokasi(box, tagihan, opsi = {}) {
       ${tagihan.map(t => `<div class="alok-row ${st[t.id] ? '' : 'off'}" data-id="${esc(t.id)}"><input type="checkbox" ${st[t.id] ? 'checked' : ''} aria-label="Bayar ${esc(t.label)}">
         <div class="grow"><div style="font-weight:600">${esc(t.label)}</div><div class="small muted">${esc(t.kasLabel)} · sisa ${rp(maks(t))}</div></div>
         <input type="number" class="input" min="0" step="1" inputmode="numeric" value="${st[t.id] || ''}" placeholder="0" aria-label="Nominal untuk ${esc(t.label)}"></div>`).join('')}`
-      : `<div class="alert info">${ikon('info')}<div>Tidak ada tagihan terbuka untuk dibayar. Seluruh uang menjadi saldo di muka.</div></div>`) + `<div class="alok-sum" data-sum></div>`;
+      : `<div class="alert info">${ikon('info')}<div>Tidak ada tagihan terbuka untuk dibayar. Seluruh uang menjadi ${kasP === 'pembangunan' ? 'sumbangan Kas Pembangunan' : 'saldo di muka'}.</div></div>`) + `<div class="alok-sum" data-sum></div>`;
     $$('.alok-row', box).forEach(row => {
       const t = tagihan.find(x => x.id === row.dataset.id);
       const cb = $('input[type=checkbox]', row), inp = $('input[type=number]', row);
@@ -184,13 +194,16 @@ daftarHalaman('verifikasi', {
           <p class="xs muted mt-1 mb-0">Warga menerima notifikasi WhatsApp hasil verifikasi.</p></div></div>`;
       $('#v-prev').onclick = () => { i--; gambar(); };
       $('#v-next').onclick = () => { i++; gambar(); };
-      api('unduhFile', { id: p.buktiId }).then(f => {
+      // v1.6: bukti & tagihan antrean berikutnya disiapkan di latar belakang → pindah data terasa instan
+      const nx = rows[i + 1];
+      if (nx) setTimeout(() => { if (nx.buktiId) ambilBerkasMemo(nx.buktiId).catch(() => { }); prefetch([['listTagihanTerbukaRumah', { rumah: nx.rumah }]]); }, 300);
+      ambilBerkasMemo(p.buktiId).then(f => {
         const box = $('#v-img'); if (!box) return;
         if (/^image\//.test(f.mime)) box.innerHTML = `<img src="data:${f.mime};base64,${f.base64}" alt="Bukti transfer" style="max-height:520px;width:auto;margin:0 auto;border-radius:6px">`;
         else box.innerHTML = `<button class="btn btn-accent" onclick="bukaBerkas('${p.buktiId}')">${ikon('file')} Buka PDF bukti</button>`;
       }).catch(e => { const b = $('#v-img'); if (b) b.innerHTML = esc(e.message); });
       let ed = null;
-      api('listTagihanTerbukaRumah', { rumah: p.rumah }, { segar: true }).then(d => {
+      api('listTagihanTerbukaRumah', { rumah: p.rumah }, { maksUmur: 60000 }).then(d => {
         const box = $('#v-alok'); if (!box) return;
         ed = editorAlokasi(box, d.tagihan, { nominal: () => p.nominal, awal: awalAlokasi(p, d.tagihan), kasPenerima: p.kas });
       }).catch(e => { const b = $('#v-alok'); if (b) b.innerHTML = `<div class="alert warn">${ikon('alert')}<div>Pembagian tidak dapat dimuat (${esc(e.message)}). Pembayaran tetap bisa disetujui dengan pembagian otomatis.</div></div>`; });
@@ -235,7 +248,7 @@ daftarHalaman('catat-tunai', {
       const box = $('#ct-tag'); ed = null; if (!sel.value) return;
       box.innerHTML = loader('Memuat tagihan…');
       try {
-        const d = await api('listTagihanTerbukaRumah', { rumah: sel.value }, { segar: true });
+        const d = await api('listTagihanTerbukaRumah', { rumah: sel.value }, { maksUmur: 60000 });
         const awal = {}; d.tagihan.filter(t => t.kas === Sesi.user.kas).forEach(t => { awal[t.id] = t.sisa; });
         ed = editorAlokasi(box, d.tagihan, {
           nominal: () => Number(nom.value) || 0, awal, kasPenerima: Sesi.user.kas,
@@ -254,6 +267,138 @@ daftarHalaman('catat-tunai', {
     };
   }
 });
+
+// ============================================================
+// v1.6 — SUMBANGAN (Bendahara Kas Pembangunan) — pengganti "uang di muka" Kas Pembangunan
+// Sumber: Warga (blok, no. rumah, nama) → kuitansi digital; bila rumah masih punya iuran pembangunan,
+// sebagian uang boleh dipakai sebagai cicilan & sisanya sumbangan. Sumber lain: nama + keterangan/asal.
+// ============================================================
+const sumbanganTrx = t => t.kas === 'pembangunan' && t.jenis === 'masuk' && t.status === 'dikonfirmasi' && (t.kategori === 'Sumbangan' || /sumbangan/i.test(t.uraian || ''));
+daftarHalaman('sumbangan', {
+  judul: 'Sumbangan', ikon: 'heart', menu: 'Sumbangan', pendek: 'Sumbangan',
+  render: async el => {
+    const [rumah, trx] = await Promise.all([daftarRumah(), api('listTransaksi', { kas: 'pembangunan', batas: 300 })]);
+    const riwayat = trx.filter(sumbanganTrx);
+    const blokList = [...new Set(rumah.map(r => r.blok))];
+    const bulan = periodeIni();
+    const totBulan = riwayat.filter(t => String(t.tanggal).substr(0, 7) === bulan).reduce((s, t) => s + t.nominal, 0);
+    let sumber = 'warga', ed = null, nomManual = false;
+    el.innerHTML = kepala('Sumbangan', 'Catat sumbangan untuk Kas Pembangunan dari warga maupun pihak lain. Langsung masuk buku kas dan tercatat di log.') + `
+    <div class="split"><div class="card"><form id="sb-f" class="stack" novalidate>
+      <div class="field"><label>Sumber sumbangan <span style="color:var(--danger)">*</span></label>
+        <div class="seg" role="radiogroup" aria-label="Sumber sumbangan"><button type="button" data-s="warga" class="on" role="radio" aria-checked="true">${ikon('home', 'sm')} Warga</button><button type="button" data-s="lainnya" role="radio" aria-checked="false">${ikon('users', 'sm')} Lainnya</button></div></div>
+      <div id="sb-sumber"></div>
+      ${formHTML([
+        { n: 'nominal', l: 'Nominal sumbangan (Rp)', t: 'number', req: true },
+        { n: 'tanggal', l: 'Tanggal diterima', t: 'date', v: hariIni(), req: true, attr: `max="${hariIni()}"` },
+        { n: 'metode', l: 'Cara terima', t: 'select', o: [['Tunai', 'Tunai'], ['Transfer', 'Transfer']] }
+      ])}
+      <div id="sb-cicil"></div>
+      ${field({ n: 'catatan', l: 'Catatan', t: 'textarea', full: true, ph: 'Opsional, mis. untuk perbaikan jalan blok C' })}
+      ${field({ n: 'file', l: 'Foto bukti / tanda terima (opsional)', t: 'file' })}
+      <button class="btn btn-primary" type="submit">${ikon('check')} Simpan sumbangan</button></form></div>
+      <div class="stack" style="align-self:start">
+        <div class="card"><h3 style="font-size:17px" class="mb-1">${ikon('info')} Ketentuan</h3><ul class="small muted" style="padding-left:18px;margin:0">
+          <li>Sumbangan langsung tercatat sebagai pemasukan <b>Kas Pembangunan</b>.</li>
+          <li>Kas Pembangunan <b>tidak memakai saldo di muka</b>: kelebihan uang dari warga dicatat sebagai sumbangan.</li>
+          <li>Bila rumah masih punya iuran pembangunan, Anda boleh memakai sebagian uang sebagai <b>cicilan iuran</b>; sisanya tetap sumbangan.</li>
+          <li>Sumbangan warga mendapat kuitansi digital dan pemberitahuan WhatsApp (bila aktif).</li>
+          <li>Salah input? Sumbangan warga dikoreksi lewat <b>Verifikasi → Riwayat → Koreksi</b>; sumbangan pihak lain lewat <b>Buku Kas → Revisi</b>.</li></ul></div>
+        <div class="card"><div class="card-h"><h3>${ikon('history')} Sumbangan terakhir</h3><span class="badge info" title="Total uang masuk dari catatan sumbangan bulan ini (termasuk bagian cicilan iuran)">Diterima ${esc(periodeLabel(bulan))}: ${rp(totBulan)}</span></div>
+          ${riwayat.length ? riwayat.slice(0, 15).map(t => `<div class="list-item"><div class="grow"><div class="ttl">${esc(t.uraian)}</div><div class="small muted">${esc(tgl(t.tanggal, true))} · ${esc(t.dicatatOleh || '')}</div></div><b class="mono" style="color:var(--green-deep)">+${rp(t.nominal)}</b></div>`).join('')
+            : kosong('Belum ada sumbangan tercatat.', 'heart')}
+          <a class="btn btn-outline btn-block mt-1" href="#/panel/transaksi">${ikon('list', 'sm')} Buka buku kas</a></div></div></div>`;
+    const f = $('#sb-f', el), nom = $('[name=nominal]', f);
+    const rumahDari = () => { const b = $('[name=blok]', f), n = $('[name=no]', f); return b && n && b.value && n.value ? rumah.find(r => r.blok === b.value && String(r.no) === n.value) : null; };
+    const opsiNo = blok => [['', 'Pilih no. rumah…']].concat(rumah.filter(r => r.blok === blok).map(r => [r.no, 'No. ' + r.no + (r.kepala ? ' — ' + r.kepala : '')]));
+    const gambarCicil = async () => {
+      const box = $('#sb-cicil'); ed = null; box.innerHTML = '';
+      const r = rumahDari();
+      if (sumber !== 'warga' || !r) return;
+      if (!(r.tunggakan > 0)) { box.innerHTML = `<div class="alert ok">${ikon('check')}<div>Rumah ini tidak punya tunggakan iuran pembangunan. Seluruh uang dicatat sebagai sumbangan.</div></div>`; return; }
+      box.innerHTML = `<label class="check"><input type="checkbox" id="sb-pakai"> <span>Rumah ini masih punya iuran pembangunan <b>${rp(r.tunggakan)}</b>. Pakai sebagian uang sebagai <b>cicilan iuran</b> (sisanya tetap sumbangan).</span></label><div id="sb-alok" class="mt-1"></div>`;
+      $('#sb-pakai').onchange = async e => {
+        const wadah = $('#sb-alok'); ed = null; wadah.innerHTML = '';
+        if (!e.target.checked) return;
+        wadah.innerHTML = loader('Memuat tagihan…');
+        try {
+          const d = await api('listTagihanTerbukaRumah', { rumah: r.id });
+          const tg = d.tagihan.filter(t => t.kas === 'pembangunan');
+          ed = editorAlokasi(wadah, tg, { nominal: () => Number(nom.value) || 0, kasPenerima: 'pembangunan', onUbah: tot => { if (!nomManual) nom.value = tot || ''; } });
+          ed.segarkan();
+        } catch (ex) { wadah.innerHTML = `<div class="alert err">${ikon('alert')}<div>${esc(ex.message)}</div></div>`; }
+      };
+    };
+    const gambarSumber = () => {
+      const box = $('#sb-sumber');
+      if (sumber === 'warga') {
+        box.innerHTML = formHTML([
+          { n: 'blok', l: 'Blok', t: 'select', req: true, o: [['', 'Pilih blok…']].concat(blokList.map(b => [b, 'Blok ' + b])) },
+          { n: 'no', l: 'No. rumah', t: 'select', req: true, o: [['', 'Pilih blok dulu']] },
+          { n: 'pembayar', l: 'Nama penyumbang', req: true, full: true, ph: 'Ketik nama untuk mencari, atau pilih blok & no. rumah', attr: 'list="sb-nama" autocomplete="off"', hint: 'Terisi otomatis dengan kepala keluarga; boleh diganti dengan nama anggota keluarga yang menyumbang.' }
+        ]) + `<datalist id="sb-nama">${rumah.filter(r => r.kepala).map(r => `<option value="${esc(r.kepala)} — Blok ${esc(r.blok)} No. ${esc(r.no)}"></option>`).join('')}</datalist>`;
+        const b = $('[name=blok]', box), n = $('[name=no]', box), nm = $('[name=pembayar]', box);
+        b.onchange = () => { n.innerHTML = opsiNo(b.value).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join(''); gambarCicil(); };
+        n.onchange = () => { const r = rumahDari(); if (r && r.kepala) nm.value = r.kepala; gambarCicil(); };
+        nm.onchange = () => { // pilih dari daftar nama → blok & no. rumah terisi sendiri
+          const m = nm.value.match(/^(.*) — Blok (.+) No\. (.+)$/);
+          if (!m) return;
+          const r = rumah.find(x => x.blok === m[2] && String(x.no) === m[3]);
+          if (!r) return;
+          nm.value = m[1]; b.value = r.blok; b.onchange(); n.value = r.no; gambarCicil();
+        };
+      } else {
+        box.innerHTML = formHTML([
+          { n: 'nama', l: 'Nama penyumbang', req: true, ph: 'Nama orang / lembaga / perusahaan' },
+          { n: 'keterangan', l: 'Keterangan / asal', req: true, ph: 'Mis. donatur luar RT, CSR PT ..., hasil bazar' }
+        ]);
+      }
+      gambarCicil();
+    };
+    $$('[data-s]', el).forEach(btn => btn.onclick = () => {
+      sumber = btn.dataset.s;
+      $$('[data-s]', el).forEach(x => { x.classList.toggle('on', x === btn); x.setAttribute('aria-checked', x === btn); });
+      gambarSumber();
+    });
+    nom.oninput = () => { nomManual = !!nom.value; if (ed) ed.segarkan(); };
+    gambarSumber();
+    f.onsubmit = async e => {
+      e.preventDefault(); if (!validasiForm(f)) return;
+      if (!(Number(nom.value) > 0)) return toast('Nominal harus lebih dari nol.', 'err');
+      if (ed && !ed.valid()) return toast('Cicilan melebihi uang yang diterima.', 'err');
+      const d = await bacaForm(f);
+      const r = rumahDari();
+      if (sumber === 'warga' && !r) return toast('Pilih blok dan no. rumah.', 'err');
+      const kirim = { sumber, nominal: Number(d.nominal), tanggal: d.tanggal, metode: d.metode, catatan: d.catatan, file: d.file || undefined };
+      if (sumber === 'warga') Object.assign(kirim, { ID_Rumah: r.id, pembayar: d.pembayar, rincian: ed ? ed.rincian() : {} });
+      else Object.assign(kirim, { nama: d.nama, keterangan: d.keterangan });
+      const cicil = Object.values(kirim.rincian || {}).reduce((s, v) => s + v, 0);
+      const ringkas = sumber === 'warga' ? `${esc(d.pembayar)} (Blok ${esc(r.blok)} No. ${esc(r.no)})` : `${esc(d.nama)} — ${esc(d.keterangan)}`;
+      if (!await konfirmasi(`Simpan sumbangan <b>${rp(kirim.nominal)}</b> dari ${ringkas}?${cicil ? `<br><span class="small muted">${rp(cicil)} untuk cicilan iuran pembangunan, ${rp(kirim.nominal - cicil)} sumbangan.</span>` : ''}`, { ya: 'Simpan' })) return;
+      await sibuk($('button[type=submit]', f), async () => {
+        try {
+          const h = await api('catatSumbangan', kirim);
+          toast(h.pesan);
+          if (h.kuitansi) tampilKuitansi(h.kuitansi); else if (h.tanda) tampilTandaSumbangan(h.tanda);
+          router();
+        } catch (ex) { gagal(ex); }
+      });
+    };
+  }
+});
+/** Tanda terima sumbangan dari pihak lain (bukan warga) */
+function tampilTandaSumbangan(t) {
+  const isi = `<div class="kuitansi print-area" id="tsb">
+    <div class="center"><div style="width:56px;height:56px;margin:0 auto 6px">${logoImg()}</div><b>${esc(t.namaRT || Identitas.data.namaRT)}</b><div class="xs muted">${esc(t.alamatRT || '')}</div></div>
+    <hr style="border:0;border-top:2px solid var(--navy);margin:12px 0">
+    <h3 class="center" style="font-size:17px">TANDA TERIMA SUMBANGAN</h3><div class="center mono muted">${esc(t.id)}</div>
+    <dl class="kv mt-2"><dt>Diterima dari</dt><dd>${esc(t.nama)}</dd><dt>Keterangan</dt><dd>${esc(t.keterangan || '-')}</dd><dt>Tanggal</dt><dd>${esc(tgl(t.tanggal))}</dd><dt>Cara terima</dt><dd>${esc(t.metode || 'Tunai')}</dd><dt>Untuk</dt><dd>Kas Pembangunan</dd>${t.catatan ? `<dt>Catatan</dt><dd>${esc(t.catatan)}</dd>` : ''}</dl>
+    <table class="tbl mt-2"><tbody><tr><td><b>Jumlah sumbangan</b></td><td class="money"><b>${rp(t.nominal)}</b></td></tr></tbody></table>
+    <p class="xs muted mt-2 mb-0">Dicatat oleh ${esc(t.petugas || '')} (Bendahara Kas Pembangunan). Terima kasih atas sumbangan Anda.</p></div>`;
+  const m = modal({ judul: 'Tanda Terima Sumbangan', ikonJudul: 'heart', isi, kaki: `<button class="btn btn-outline" id="ts-p">${ikon('printer')} Cetak / simpan PDF</button><button class="btn btn-primary" id="ts-x">Tutup</button>` });
+  $('#ts-x', m.el).onclick = m.tutup;
+  $('#ts-p', m.el).onclick = () => cetakHTML($('#tsb', m.el).outerHTML, 'Tanda terima ' + t.id);
+}
 
 /** v1.5: koreksi pembayaran yang sudah terverifikasi (salah nominal / salah pembagian) atau pembatalan */
 async function formKoreksiBayar(p) {
